@@ -1,0 +1,8 @@
+{
+  "name": "CopaManager",
+  "description": "Futebol Manager online no estilo OSM com criação de escudos e uniformes, leilão de elencos e cartinhas, mercado de transferências, 6 salas Brasileirão rumo à Libertadores e simulação 2.5D Futebol de Botão.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

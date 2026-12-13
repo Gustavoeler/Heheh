@@ -1,0 +1,325 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Configuração global de premiação e link oficial do grupo WhatsApp controlada exclusivamente pelo administrador.",
+      "type": "object",
+      "properties": {
+        "prizeValueText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Valor exibido em destaque no banner de prêmio."
+        },
+        "prizeHeadline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Título comercial exibido na vitrine do troféu."
+        },
+        "whatsappGroupUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Link oficial de convite para o grupo do WhatsApp."
+        },
+        "whatsappLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Texto do botão de acesso ao WhatsApp."
+        },
+        "libertadoresBonusBaseM": {
+          "type": "number",
+          "description": "Bônus base do 4º colocado na Libertadores."
+        },
+        "libertadoresBonusStepXM": {
+          "type": "number",
+          "description": "Incremento X entre posições do G-4."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador que realizou a última alteração."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp do servidor na última atualização."
+        }
+      },
+      "required": [
+        "prizeValueText",
+        "prizeHeadline",
+        "whatsappGroupUrl",
+        "whatsappLabel",
+        "libertadoresBonusBaseM",
+        "libertadoresBonusStepXM",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Perfil público do técnico exibido em salas e campeonatos sem expor PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "userCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20
+        },
+        "favoriteClubName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "userCode", "favoriteClubName", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Dados privados do usuário (e-mail) isolados do acesso público.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Sala criada para jogar com amigos antes da criação do clube e do leilão.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "competition": {
+          "type": "string",
+          "enum": ["BRASILEIRAO", "CHAMPIONS"]
+        },
+        "format": {
+          "type": "string",
+          "enum": ["PONTOS_CORRIDOS", "MATA_MATA", "PONTOS_CORRIDOS_G4_MATA_MATA"]
+        },
+        "scheduleMode": {
+          "type": "string",
+          "enum": ["FIXED_TIMES", "TRAINING_3MIN"]
+        },
+        "matchDurationMinutes": {
+          "type": "number"
+        },
+        "marketRule": {
+          "type": "string",
+          "enum": ["EVERY_3_ROUNDS_20_TO_09", "ALWAYS_OPEN"]
+        },
+        "maxPlayers": {
+          "type": "number"
+        },
+        "memberCount": {
+          "type": "number"
+        },
+        "memberUids": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LOBBY", "AUCTION", "IN_PROGRESS", "FINISHED"]
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "inviteCode",
+        "name",
+        "hostUid",
+        "hostName",
+        "competition",
+        "format",
+        "scheduleMode",
+        "matchDurationMinutes",
+        "marketRule",
+        "maxPlayers",
+        "memberCount",
+        "memberUids",
+        "status",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomMemberDoc": {
+      "title": "RoomMemberDoc",
+      "description": "Participante autenticado dentro de uma sala multiplayer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "userCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20
+        },
+        "clubFullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "clubShortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18
+        },
+        "clubSigla": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4
+        },
+        "primaryColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12
+        },
+        "readyForAuction": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "userCode",
+        "clubFullName",
+        "clubShortName",
+        "clubSigla",
+        "primaryColor",
+        "readyForAuction",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "ConnectionProbe": {
+      "title": "ConnectionProbe",
+      "description": "Documento de verificação inicial de conectividade do Firestore.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Documento global de premiação e link WhatsApp editável apenas por guhzin75@gmail.com."
+    },
+    "/users/{userId}/public/{docId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Perfil público do técnico sem dados sensíveis."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Informações privadas com e-mail protegidas por isOwner/isVerifiedAdmin."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoom" },
+      "description": "Salas de jogo criadas pelos técnicos para jogar com amigos."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMemberDoc" },
+      "description": "Membros participantes da sala sob o padrão Master Gate."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionProbe" },
+      "description": "Probe de conectividade na inicialização do SDK."
+    }
+  }
+}

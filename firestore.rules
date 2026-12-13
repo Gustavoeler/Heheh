@@ -1,0 +1,348 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED PRIMITIVES ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'guhzin75@gmail.com';
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'prizeValueText',
+          'prizeHeadline',
+          'whatsappGroupUrl',
+          'whatsappLabel',
+          'libertadoresBonusBaseM',
+          'libertadoresBonusStepXM',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'prizeValueText',
+          'prizeHeadline',
+          'whatsappGroupUrl',
+          'whatsappLabel',
+          'libertadoresBonusBaseM',
+          'libertadoresBonusStepXM',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.prizeValueText is string && data.prizeValueText.size() >= 1 && data.prizeValueText.size() <= 40
+        && data.prizeHeadline is string && data.prizeHeadline.size() >= 1 && data.prizeHeadline.size() <= 100
+        && data.whatsappGroupUrl is string && data.whatsappGroupUrl.size() <= 240
+        && (data.whatsappGroupUrl == '' || data.whatsappGroupUrl.matches('^https://.*'))
+        && data.whatsappLabel is string && data.whatsappLabel.size() >= 1 && data.whatsappLabel.size() <= 50
+        && data.libertadoresBonusBaseM is number && data.libertadoresBonusBaseM >= 0 && data.libertadoresBonusBaseM <= 500
+        && data.libertadoresBonusStepXM is number && data.libertadoresBonusStepXM >= 0 && data.libertadoresBonusStepXM <= 200
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'userCode', 'favoriteClubName', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'userCode', 'favoriteClubName', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.userCode is string && data.userCode.size() >= 3 && data.userCode.size() <= 20
+        && data.favoriteClubName is string && data.favoriteClubName.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId',
+          'inviteCode',
+          'name',
+          'hostUid',
+          'hostName',
+          'competition',
+          'format',
+          'scheduleMode',
+          'matchDurationMinutes',
+          'marketRule',
+          'maxPlayers',
+          'memberCount',
+          'memberUids',
+          'status',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'inviteCode',
+          'name',
+          'hostUid',
+          'hostName',
+          'competition',
+          'format',
+          'scheduleMode',
+          'matchDurationMinutes',
+          'marketRule',
+          'maxPlayers',
+          'memberCount',
+          'memberUids',
+          'status',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.roomId) && data.roomId == roomId
+        && data.inviteCode is string && data.inviteCode.matches('^[A-Z0-9]{6}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 48
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40
+        && data.competition in ['BRASILEIRAO', 'CHAMPIONS']
+        && data.format in ['PONTOS_CORRIDOS', 'MATA_MATA', 'PONTOS_CORRIDOS_G4_MATA_MATA']
+        && data.scheduleMode in ['FIXED_TIMES', 'TRAINING_3MIN']
+        && data.matchDurationMinutes in [3, 5, 10]
+        && data.marketRule in ['EVERY_3_ROUNDS_20_TO_09', 'ALWAYS_OPEN']
+        && data.maxPlayers is number && data.maxPlayers >= 2 && data.maxPlayers <= 12
+        && data.memberCount is number && data.memberCount >= 1 && data.memberCount <= data.maxPlayers
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 12
+        && data.memberUids[0] is string
+        && data.memberUids.size() == data.memberCount
+        && data.status in ['LOBBY', 'AUCTION', 'IN_PROGRESS', 'FINISHED']
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMember(data, memberUid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'userCode',
+          'clubFullName',
+          'clubShortName',
+          'clubSigla',
+          'primaryColor',
+          'readyForAuction',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'userCode',
+          'clubFullName',
+          'clubShortName',
+          'clubSigla',
+          'primaryColor',
+          'readyForAuction',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == memberUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.userCode is string && data.userCode.size() >= 3 && data.userCode.size() <= 20
+        && data.clubFullName is string && data.clubFullName.size() >= 1 && data.clubFullName.size() <= 40
+        && data.clubShortName is string && data.clubShortName.size() >= 1 && data.clubShortName.size() <= 18
+        && data.clubSigla is string && data.clubSigla.size() >= 2 && data.clubSigla.size() <= 4
+        && data.primaryColor is string && data.primaryColor.size() >= 4 && data.primaryColor.size() <= 12
+        && data.readyForAuction is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- COLLECTIONS ---
+
+    // Startup connection probe
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // Global promo, prize & WhatsApp settings (admin-only writes)
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'global';
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && configId == 'global'
+        && isVerifiedAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Split User Collections (PII Isolation)
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /public/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'profile';
+        allow list: if false;
+        allow create, update: if isEmailVerified()
+          && isValidId(userId)
+          && docId == 'profile'
+          && isOwner(userId)
+          && isValidPublicProfile(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /private/{docId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && docId == 'info'
+          && (isOwner(userId) || isVerifiedAdmin());
+        allow list: if false;
+        allow create: if isEmailVerified()
+          && isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isEmailVerified()
+          && isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // Multiplayer Rooms & Master-Gated Members
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && (
+        existing().isPublic == true
+        || request.auth.uid in existing().memberUids
+        || isVerifiedAdmin()
+      );
+      allow create: if isEmailVerified()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().memberCount == 1
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+
+      allow update: if isEmailVerified()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isVerifiedAdmin()
+          || (
+            existing().hostUid == request.auth.uid
+            && existing().status != 'FINISHED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'isPublic', 'name'])
+          )
+          || (
+            existing().status != 'FINISHED'
+            && !(request.auth.uid in existing().memberUids)
+            && existing().memberCount < existing().maxPlayers
+            && incoming().memberCount == existing().memberCount + 1
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && request.auth.uid in incoming().memberUids
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberCount', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isEmailVerified()
+        && isValidId(roomId)
+        && (existing().hostUid == request.auth.uid || isVerifiedAdmin());
+
+      match /members/{memberUid} {
+        allow get, list: if isSignedIn()
+          && isValidId(roomId)
+          && (
+            request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids
+            || isVerifiedAdmin()
+          );
+
+        allow create: if isEmailVerified()
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && memberUid == request.auth.uid
+          && isValidRoomMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (memberUid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids);
+
+        allow update: if isEmailVerified()
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && (memberUid == request.auth.uid || isVerifiedAdmin())
+          && isValidRoomMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (isVerifiedAdmin() || request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'clubFullName',
+            'clubShortName',
+            'clubSigla',
+            'primaryColor',
+            'readyForAuction',
+            'updatedAt'
+          ]);
+
+        allow delete: if isEmailVerified()
+          && isValidId(roomId)
+          && isValidId(memberUid)
+          && (
+            memberUid == request.auth.uid
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
+            || isVerifiedAdmin()
+          );
+      }
+    }
+  }
+}

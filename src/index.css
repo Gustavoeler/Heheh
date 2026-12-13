@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #F5F7F6;
+    color: #0F172A;
+    overflow-x: hidden;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes money-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--drift, 24px), 108vh, 0) rotate(var(--spin, 360deg));
+    opacity: 0;
+  }
+}
+
+@keyframes money-fall-loop {
+  0% {
+    transform: translate3d(0, -40px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.92;
+  }
+  85% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(var(--drift, 24px), 440px, 0) rotate(var(--spin, 300deg));
+    opacity: 0;
+  }
+}
+
+.animate-money-fall {
+  animation: money-fall var(--fall-duration, 2.8s) cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-money-loop {
+  animation: money-fall-loop var(--fall-duration, 4.2s) linear infinite;
+  will-change: transform, opacity;
+}
+
+.pitch-25d-container {
+  perspective: 950px;
+}
+
+.pitch-25d-surface {
+  transform: rotateX(24deg);
+  transform-style: preserve-3d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-money-fall,
+  .animate-money-loop {
+    animation: none;
+    opacity: 0;
+  }
+  .pitch-25d-surface {
+    transform: none;
+  }
+}
