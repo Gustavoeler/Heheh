@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,16 +11,16 @@ import {
 import {
   AdminSettings,
   ClubIdentity,
-  CompetitionType,
   CycleReport,
   MarketRule,
-  MatchEntryMode,
   Room,
   RoomFormat,
   ScheduleMode,
+  TeamSizeMode,
   UserProfile,
 } from '../types/game';
 import { createRoom, generateCycleReport, getSortedStandings } from '../utils/engine';
+import { validateCleanName } from '../utils/profanityFilter';
 import { ClubCrest } from './ClubCrest';
 
 interface RoomsViewProps {
@@ -49,8 +49,18 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('TRAINING_3MIN');
   const [duration, setDuration] = useState<3 | 5 | 10>(3);
   const [marketRule, setMarketRule] = useState<MarketRule>('ALWAYS_OPEN');
+  const [startingBudgetM, setStartingBudgetM] = useState<number>(500);
+  const [teamSize, setTeamSize] = useState<TeamSizeMode>(11);
+  const [auctionStyle, setAuctionStyle] = useState<'EXPRESS' | 'CLASSIC'>('EXPRESS');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleCreate = () => {
+    const check = validateCleanName(name, 'Nome da Sala');
+    if (!check.valid) {
+      setFormError(check.reason || 'Nome da sala inválido.');
+      return;
+    }
+    setFormError(null);
     const newRoom = createRoom({
       name: name.trim() || 'Nova Liga',
       isOfficialBrasileiraoCycle: false,
@@ -65,6 +75,9 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
       userProfile,
       includeUser: true,
       maxClubs: 12,
+      startingBudgetM,
+      teamSize,
+      auctionStyle,
     });
     onCreateRoom(newRoom);
     setShowCreator(false);
@@ -102,6 +115,11 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
       {showCreator && (
         <section className="bg-white rounded-2xl border border-emerald-200 p-5 space-y-4">
           <h3 className="text-base font-extrabold text-slate-900">Criar Nova Sala</h3>
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -179,6 +197,49 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
                 <option value="EVERY_3_ROUNDS_20_TO_09">A cada 3 rodadas (20h–09h)</option>
               </select>
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Caixa Inicial dos Clubes
+              </label>
+              <select
+                value={startingBudgetM}
+                onChange={(e) => setStartingBudgetM(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-emerald-700 bg-white"
+              >
+                <option value={180}>R$ 180M (Clássico)</option>
+                <option value={300}>R$ 300M (Equilibrado)</option>
+                <option value={500}>R$ 500M (Padrão)</option>
+                <option value={750}>R$ 750M (Milionário)</option>
+                <option value={1000}>R$ 1.000M (1 Bilhão)</option>
+                <option value={1500}>R$ 1.500M (Modo Livre)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Modalidade em Campo
+              </label>
+              <select
+                value={teamSize}
+                onChange={(e) => setTeamSize(Number(e.target.value) as TeamSizeMode)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-amber-700 bg-white"
+              >
+                <option value={11}>11v11 (10 linha + 1 gol · Leilão 12x)</option>
+                <option value={5}>5v5 (4 linha + 1 gol · Leilão 4x)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Ritmo do Leilão
+              </label>
+              <select
+                value={auctionStyle}
+                onChange={(e) => setAuctionStyle(e.target.value as 'EXPRESS' | 'CLASSIC')}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-emerald-700 bg-white"
+              >
+                <option value="EXPRESS">Top 4 por Posição (40 Craques + Automático OVR 76)</option>
+                <option value="CLASSIC">Clássico (Elenco do Zero · Todas as Cartas)</option>
+              </select>
+            </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -226,6 +287,7 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
                 <h3 className="text-lg font-extrabold text-slate-900 mt-1">{r.name}</h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Rodada {r.currentRound}/{r.totalRounds} · {r.clubs.length} clubes
+                  {r.teamSize === 5 ? ' · 5v5 (4+1)' : ' · 11v11'}
                   {r.inviteCode ? ` · Código ${r.inviteCode}` : ''}
                   {hasUser ? ' · Seu clube participa' : ''}
                 </p>
@@ -286,6 +348,12 @@ export const AdminOwnerView: React.FC<AdminOwnerViewProps> = ({
   const [savingRemote, setSavingRemote] = useState(false);
   const [report, setReport] = useState<CycleReport | null>(null);
 
+  useEffect(() => {
+    if (rooms.length > 0 && !rooms.some((r) => r.id === targetRoomId)) {
+      setTargetRoomId(rooms[0].id);
+    }
+  }, [rooms, targetRoomId]);
+
   const handleAssignUser = () => {
     const dirMatch = adminSettings.registeredPlayersDirectory.find(
       (d) => d.userCode.toLowerCase() === userCodeInput.trim().toLowerCase()
@@ -317,7 +385,7 @@ export const AdminOwnerView: React.FC<AdminOwnerViewProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="text-xs font-semibold text-amber-700">
-            Administração Exclusiva (guhzin75@gmail.com) · Prêmios, WhatsApp & Elencos
+            Administração Exclusiva da Liga · Prêmios, WhatsApp & Elencos
           </p>
           <h2 className="text-2xl font-extrabold text-slate-900 inline-flex items-center gap-2">
             <Crown className="w-6 h-6 text-amber-500" />

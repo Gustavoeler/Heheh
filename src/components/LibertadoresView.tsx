@@ -1,11 +1,13 @@
 import React from 'react';
-import { ArrowLeft, Crown, Play, Trophy } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Crown, Play, Trophy } from 'lucide-react';
 import { LibertadoresMatch, LibertadoresState } from '../types/game';
 import { getGoalDiff } from '../utils/formatters';
 import { ClubCrest } from './ClubCrest';
 
 interface LibertadoresViewProps {
   libertadores: LibertadoresState;
+  userQualified?: boolean;
+  isMainLayout?: boolean;
   onGenerateFromRooms: () => void;
   onSimulateGroups: () => void;
   onAdvanceKnockout: () => void;
@@ -15,6 +17,8 @@ interface LibertadoresViewProps {
 
 export const LibertadoresView: React.FC<LibertadoresViewProps> = ({
   libertadores,
+  userQualified = false,
+  isMainLayout = false,
   onGenerateFromRooms,
   onSimulateGroups,
   onAdvanceKnockout,
@@ -34,28 +38,53 @@ export const LibertadoresView: React.FC<LibertadoresViewProps> = ({
   const activeKnockouts = libertadores.knockoutMatches.filter(
     (m) => m.stage === libertadores.phase
   );
+  const allCurrentKnockoutsPlayed =
+    activeKnockouts.length > 0 && activeKnockouts.every((m) => m.played);
+
+  const userGroupMatches = libertadores.groupMatches.filter((m) => m.isUserMatch);
 
   return (
     <div className="space-y-5 pb-8">
       <div>
         <p className="text-xs font-semibold text-amber-700">
-          6 Grupos de 4 Clubes (24 Classificados das 6 Salas) · 1º enfrenta 2º de outra chave
+          6 Grupos de 4 Clubes (24 Classificados das 6 Salas) · 1º e 2º avançam ao Mata-Mata
         </p>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-1">
           <h2 className="text-2xl font-extrabold text-slate-900 inline-flex items-center gap-2">
             <Trophy className="w-6 h-6 text-amber-500" />
             Copa Libertadores
           </h2>
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Voltar
-          </button>
+          {!isMainLayout && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Voltar
+            </button>
+          )}
         </div>
       </div>
+
+      {userQualified && (
+        <div className="rounded-2xl bg-gradient-to-r from-[#064E3B] to-[#047857] text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-amber-300 shrink-0" />
+            <div>
+              <p className="text-sm font-extrabold">
+                Seu clube avançou no G-4 e está na Copa Libertadores!
+              </p>
+              <p className="text-xs text-emerald-100">
+                Dispute os jogos do seu grupo e avance até a Grande Final.
+              </p>
+            </div>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-extrabold">
+            Classificado G-4
+          </span>
+        </div>
+      )}
 
       {/* Control Strip */}
       <section className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -84,7 +113,7 @@ export const LibertadoresView: React.FC<LibertadoresViewProps> = ({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
             >
               <Play className="w-4 h-4" />
-              Simular Fase de Grupos (6 Grupos)
+              Simular Restante dos Grupos & Ir ao Mata-Mata
             </button>
           )}
           {libertadores.active &&
@@ -95,7 +124,11 @@ export const LibertadoresView: React.FC<LibertadoresViewProps> = ({
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold"
               >
                 <Play className="w-4 h-4" />
-                Simular {stageLabels[libertadores.phase]}
+                {libertadores.phase === 'FINAL' && allCurrentKnockoutsPlayed
+                  ? 'Confirmar Campeão da Libertadores'
+                  : allCurrentKnockoutsPlayed
+                  ? `Avançar para Próxima Fase`
+                  : `Simular ${stageLabels[libertadores.phase]}`}
               </button>
             )}
           {libertadores.phase === 'FINISHED' && (
@@ -128,6 +161,65 @@ export const LibertadoresView: React.FC<LibertadoresViewProps> = ({
             </div>
           </div>
           <Trophy className="w-12 h-12 text-amber-300 shrink-0" />
+        </section>
+      )}
+
+      {/* User Group Stage Matches (playable live in 2.5D!) */}
+      {libertadores.phase === 'GROUPS' && userGroupMatches.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="text-lg font-extrabold text-slate-900">
+            Seus Jogos na Fase de Grupos
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {userGroupMatches.map((m) => (
+              <div
+                key={m.id}
+                className={`bg-white rounded-2xl border p-4 space-y-3 ${
+                  !m.played
+                    ? 'border-emerald-400 ring-1 ring-emerald-400/40'
+                    : 'border-slate-200/80'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+                  <span>{m.groupName || 'Fase de Grupos'}</span>
+                  <span className={m.played ? 'text-slate-500' : 'text-emerald-700'}>
+                    {m.played ? 'ENCERRADO' : 'AO VIVO'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <ClubCrest identity={m.homeIdentity} size={28} />
+                    <span className="text-xs font-bold text-slate-900 truncate">
+                      {m.homeName}
+                    </span>
+                  </div>
+
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 font-mono text-xs font-extrabold text-slate-900 tabular-nums shrink-0">
+                    {m.played ? `${m.homeGoals} x ${m.awayGoals}` : 'VS'}
+                  </span>
+
+                  <div className="flex items-center justify-end gap-2 min-w-0 flex-1 text-right">
+                    <span className="text-xs font-bold text-slate-900 truncate">
+                      {m.awayName}
+                    </span>
+                    <ClubCrest identity={m.awayIdentity} size={28} />
+                  </div>
+                </div>
+
+                {!m.played && onPlayKnockoutMatch && (
+                  <button
+                    type="button"
+                    onClick={() => onPlayKnockoutMatch(m)}
+                    className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    Jogar Grupo Ao Vivo (2.5D)
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

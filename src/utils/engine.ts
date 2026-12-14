@@ -3,6 +3,8 @@ import {
   FORMATIONS,
   PLAY_STYLES,
   REAL_CLUB_SEEDS,
+  buildPlayerFromSeed,
+  canPlayerPlaySlot,
   createGenericRoster,
   createSquadFromClubSeed,
   createYouthProspect,
@@ -29,11 +31,21 @@ import {
   Room,
   RoomFormat,
   ScheduleMode,
-  SquadAuctionLot,
+  TeamSizeMode,
   TeamTactics,
   UserProfile,
 } from '../types/game';
 import { uid } from './formatters';
+import {
+  buildBotDistinctTactics,
+  calculateMatchPayout,
+  evaluateSquadChemistry,
+  evaluateTacticalMatchup,
+} from './tacticsCoach';
+
+export function getRoomTeamSize(room?: { teamSize?: TeamSizeMode }): 5 | 11 {
+  return room?.teamSize === 5 ? 5 : 11;
+}
 
 export const DEFAULT_USER_IDENTITY: ClubIdentity = {
   fullName: 'Champions Futebol Clube',
@@ -70,8 +82,8 @@ export const DEFAULT_TACTICS: TeamTactics = {
 };
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
-  prizeButtonValueText: 'R$ 500,00',
-  prizeHeadline: 'Concorra ao prêmio oficial da temporada no CopaManager',
+  prizeButtonValueText: 'R$ 1.000,00',
+  prizeHeadline: 'Participe de evento e concorra a prêmio',
   whatsappGroupUrl: '',
   whatsappLabel: 'Entrar no Grupo do WhatsApp',
   libertadoresBonusBaseM: 30,
@@ -98,29 +110,45 @@ export function autoSetLineup(
 
   // Pass 1: exact primary position match
   slots.forEach((slot, idx) => {
-    const pick = available.find((p) => isEligible(p) && slot.accepted[0] === p.position);
+    const pick = available.find((p) => isEligible(p) && slot.label === p.position);
     if (pick) {
       used.add(pick.id);
       starterIds[idx] = pick.id;
     }
   });
 
-  // Pass 2: secondary accepted position match
+  // Pass 2: compatible primary or secondary multi-role match (ZAG stays strictly ZAG, GOL stays GOL)
   slots.forEach((slot, idx) => {
     if (starterIds[idx]) return;
-    const pick = available.find((p) => isEligible(p) && slot.accepted.includes(p.position));
+    const pick = available.find(
+      (p) => isEligible(p) && canPlayerPlaySlot(p, slot, idx)
+    );
     if (pick) {
       used.add(pick.id);
       starterIds[idx] = pick.id;
     }
   });
 
-  // Pass 3: fill any remaining slot only if squad has >= 11 players (or extra outfielders for 11v11)
-  if (players.length >= 11) {
-    slots.forEach((_, idx) => {
+  // Pass 3: emergency fallback only if squad has >= slots and a slot still lacks a strict match,
+  // avoiding putting ZAG into attack or ATA into ZAG, and keeping GOL only in slot 0
+  if (players.length >= slots.length) {
+    slots.forEach((slot, idx) => {
       if (starterIds[idx]) return;
-      const pick =
-        available.find((p) => isEligible(p)) || available.find((p) => !used.has(p.id));
+      const isGkSlot = idx === 0;
+      const pick = isGkSlot
+        ? available.find((p) => isEligible(p) && p.position === 'GOL') ||
+          available.find((p) => !used.has(p.id) && p.position === 'GOL') ||
+          available.find((p) => isEligible(p)) ||
+          available.find((p) => !used.has(p.id))
+        : slot.label === 'ZAG'
+        ? available.find((p) => isEligible(p) && ['ZAG', 'VOL', 'LE', 'LD'].includes(p.position)) ||
+          available.find((p) => !used.has(p.id) && p.position !== 'GOL') ||
+          available.find((p) => isEligible(p))
+        : available.find((p) => isEligible(p) && p.position !== 'GOL' && p.position !== 'ZAG') ||
+          available.find((p) => isEligible(p) && p.position !== 'GOL') ||
+          available.find((p) => !used.has(p.id) && p.position !== 'GOL') ||
+          available.find((p) => isEligible(p)) ||
+          available.find((p) => !used.has(p.id));
       if (pick) {
         used.add(pick.id);
         starterIds[idx] = pick.id;
@@ -135,11 +163,73 @@ export function autoSetLineup(
   return { starterIds, benchIds, reserveIds };
 }
 
+export function sanitizeClubLineup(club: Club, teamSize?: TeamSizeMode): Club {
+  const expectedSize: 5 | 11 =
+    teamSize === 5 || FORMATIONS[club.tactics.formation]?.length === 5 ? 5 : 11;
+  const targetFormation: FormationId =
+    expectedSize === 5 && FORMATIONS[club.tactics.formation]?.length !== 5
+      ? '1-2-1 (4+1)'
+      : expectedSize === 11 && FORMATIONS[club.tactics.formation]?.length !== 11
+      ? '4-3-3 Ofensivo'
+      : club.tactics.formation;
+
+  if (club.players.length < expectedSize) {
+    return targetFormation !== club.tactics.formation
+      ? { ...club, tactics: { ...club.tactics, formation: targetFormation } }
+      : club;
+  }
+
+  const starterPlayers = club.starterIds.map((id) =>
+    club.players.find((p) => p.id === id)
+  );
+  const hasValidStarters =
+    starterPlayers.length === expectedSize &&
+    starterPlayers.every(Boolean) &&
+    new Set(club.starterIds).size === expectedSize;
+
+  const hasAnyGk = club.players.some((p) => p.position === 'GOL');
+  const slot0IsGk = starterPlayers[0]?.position === 'GOL';
+  const hasOutfielders =
+    club.players.filter((p) => p.position !== 'GOL').length >= expectedSize - 1;
+  const hasReserveGkInOutfield =
+    hasOutfielders &&
+    starterPlayers.slice(1).some((p) => p?.position === 'GOL');
+
+  const slots = FORMATIONS[targetFormation];
+  const nonStarterPool = club.players.filter(
+    (p) => !club.starterIds.includes(p.id) && p.injuredRounds === 0 && p.suspendedRounds === 0
+  );
+  const hasFixableMisplacedStarter =
+    hasValidStarters &&
+    slots.some((slot, idx) => {
+      const sp = starterPlayers[idx];
+      if (!sp || canPlayerPlaySlot(sp, slot, idx)) return false;
+      return nonStarterPool.some((rp) => canPlayerPlaySlot(rp, slot, idx));
+    });
+
+  if (
+    targetFormation !== club.tactics.formation ||
+    !hasValidStarters ||
+    (hasAnyGk && !slot0IsGk) ||
+    hasReserveGkInOutfield ||
+    hasFixableMisplacedStarter
+  ) {
+    const fixed = autoSetLineup(club.players, targetFormation);
+    return {
+      ...club,
+      tactics: { ...club.tactics, formation: targetFormation },
+      ...fixed,
+    };
+  }
+  return club;
+}
+
 export function calcClubOvr(club: Club): number {
   const starters = club.starterIds
     .map((id) => club.players.find((p) => p.id === id))
     .filter((p): p is Player => Boolean(p));
-  const list = starters.length > 0 ? starters : club.players.slice(0, 11);
+  const fallbackCount = FORMATIONS[club.tactics.formation]?.length ?? 11;
+  const list = starters.length > 0 ? starters : club.players.slice(0, fallbackCount);
   if (list.length === 0) return 75;
   const total = list.reduce((sum, p) => sum + p.ovr, 0);
   return Math.round(total / list.length);
@@ -234,14 +324,21 @@ export function generateRoundRobinFixtures(
 export function createMarketListingsForRoom(
   roomId: string,
   competition: 'BRASILEIRAO' | 'CHAMPIONS',
-  clubs: Club[]
+  clubs: Club[],
+  auctionCardLots: CardAuctionLot[] = []
 ): MarketListing[] {
   const ownedNames = new Set(
     clubs.flatMap((c) => c.players.map((p) => p.name.toLowerCase()))
   );
+  const auctionNames = new Set(
+    auctionCardLots.map((card) => card.player.name.toLowerCase())
+  );
   const pool = getPoolPlayersByCompetition(competition);
   const available = pool
-    .filter((p) => !ownedNames.has(p.name.toLowerCase()))
+    .filter((p) => {
+      const key = p.name.toLowerCase();
+      return !ownedNames.has(key) && !auctionNames.has(key);
+    })
     .slice(0, 32);
 
   return available.map((p) => ({
@@ -255,77 +352,808 @@ export function createMarketListingsForRoom(
   }));
 }
 
-export function createAuctionState(
-  competition: 'BRASILEIRAO' | 'CHAMPIONS'
-): AuctionState {
-  const seeds = REAL_CLUB_SEEDS.filter((s) => s.competition === competition);
-  const squadLots: SquadAuctionLot[] = seeds.map((s) => {
-    const players = createSquadFromClubSeed(s);
-    const avgOvr = Math.round(
-      players.reduce((sum, p) => sum + p.ovr, 0) / players.length
-    );
-    const startPrice = Math.max(40, Math.round((avgOvr - 68) * 3.5));
-    return {
-      id: uid('lot'),
-      realClubName: s.clubName,
-      competition,
-      avgOvr,
-      playerCount: players.length,
-      players,
-      currentBidM: startPrice,
-      leadingClubId: null,
-      leadingName: 'Sem lances',
-      sold: false,
-    };
+export function sanitizeMarketListingsForRoom(room: Room): MarketListing[] {
+  const ownedNames = new Set(
+    room.clubs.flatMap((c) => c.players.map((p) => p.name.toLowerCase()))
+  );
+  const auctionNames = new Set(
+    room.auction.cardLots.map((card) => card.player.name.toLowerCase())
+  );
+
+  return room.marketListings.filter((listing) => {
+    if (listing.sellerClubId === null) {
+      const key = listing.player.name.toLowerCase();
+      return !auctionNames.has(key) && !ownedNames.has(key);
+    }
+    const seller = room.clubs.find((c) => c.id === listing.sellerClubId);
+    return Boolean(seller && seller.players.some((p) => p.id === listing.player.id));
   });
+}
 
-  // Ensure balanced positions across GOL, DEF, MEI, ATA for 1v1 player-by-player draft
-  const fullPool = getPoolPlayersByCompetition(competition).sort((a, b) => b.ovr - a.ovr);
-  const gks = fullPool.filter((p) => p.position === 'GOL').slice(0, 4);
-  const defs = fullPool.filter((p) => ['ZAG', 'LD', 'LE'].includes(p.position)).slice(0, 8);
-  const mids = fullPool.filter((p) => ['VOL', 'MC', 'MEI'].includes(p.position)).slice(0, 8);
-  const atts = fullPool.filter((p) => ['PE', 'PD', 'ATA'].includes(p.position)).slice(0, 8);
+export function getOvrValuation500M(ovr: number): number {
+  const clamped = Math.max(70, Math.min(94, ovr));
+  const t = Math.max(0, Math.min(1, (clamped - 72) / 19));
+  // On 500M (~45.4M avg per starter): 72->9M, 76->15M, 80->28M, 84->46M, 87->62M, 91->87M
+  return Math.round(9 + Math.pow(t, 1.65) * 78);
+}
 
-  const interleaved: Player[] = [];
-  const maxLen = Math.max(gks.length, defs.length, mids.length, atts.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (atts[i]) interleaved.push(atts[i]);
-    if (mids[i]) interleaved.push(mids[i]);
-    if (defs[i]) interleaved.push(defs[i]);
-    if (gks[i]) interleaved.push(gks[i]);
+export function getAuctionCardStartBidM(
+  ovr: number,
+  startingBudgetM = 500
+): number {
+  const scale = Math.max(0.25, startingBudgetM / 500);
+  const base500 = getOvrValuation500M(ovr) * 0.42;
+  return Math.max(2, Math.round(base500 * scale));
+}
+
+export function getAuctionBuyNowPriceM(
+  ovr: number,
+  currentBidM: number,
+  startingBudgetM = 500,
+  targetSize: 5 | 11 = 11
+): number {
+  const scale = Math.max(0.25, startingBudgetM / 500);
+  const sizeBoost = targetSize === 5 ? 1.55 : 1.05;
+  const fairVal = getOvrValuation500M(ovr) * scale * sizeBoost;
+  const minStep = Math.max(2, Math.round(scale * (ovr >= 85 ? 8 : 4)));
+  return Math.max(currentBidM + minStep, Math.round(fairVal * 1.38));
+}
+
+function getPositionalGroup(pos: string): 'GOL' | 'DEF' | 'MEI' | 'ATA' {
+  if (pos === 'GOL') return 'GOL';
+  if (['ZAG', 'LD', 'LE'].includes(pos)) return 'DEF';
+  if (['VOL', 'MC', 'MEI'].includes(pos)) return 'MEI';
+  return 'ATA';
+}
+
+function stableBotAffinity(botId: string, cardId: string): number {
+  let hash = 0;
+  const key = `${botId}:${cardId}`;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) % 10000;
+  }
+  return 0.86 + (hash % 29) / 100; // 0.86 .. 1.14
+}
+
+export function computeBotMaxBidM(
+  bot: Club,
+  card: CardAuctionLot,
+  roomStartingBudgetM = 500,
+  targetSize: 5 | 11 = 11,
+  allowUserClub = false
+): number {
+  // Any club that reaches targetSize players (11 in 11v11, 5 in 4+1) exits the auction immediately
+  if ((!allowUserClub && bot.isUser) || bot.players.length >= targetSize) return 0;
+
+  const scale = Math.max(0.25, roomStartingBudgetM / 500);
+  const sizeBoost = targetSize === 5 ? 1.85 : 1;
+  const ovrValuation = getOvrValuation500M(card.player.ovr) * scale * sizeBoost;
+
+  // Smart budget administration across remaining starter slots
+  const slotsLeft = Math.max(1, targetSize - bot.players.length);
+  const avgPerSlot = bot.budgetM / slotsLeft;
+  const minReservePerSlot = Math.max(
+    2,
+    Math.round(Math.max(12 * scale * (targetSize === 5 ? 1.6 : 1), avgPerSlot * 0.46))
+  );
+
+  const reserveOtherSlots = (slotsLeft - 1) * minReservePerSlot;
+  const afterReserve = Math.max(0, bot.budgetM - reserveOtherSlots);
+
+  // Hard cap relative to room budget & squad size
+  const singlePlayerRoomShare =
+    targetSize === 5
+      ? card.player.ovr >= 86
+        ? 0.36
+        : card.player.ovr >= 80
+        ? 0.27
+        : 0.17
+      : card.player.ovr >= 86
+      ? 0.21
+      : card.player.ovr >= 80
+      ? 0.14
+      : 0.08;
+  const singleStarCap = Math.round(roomStartingBudgetM * singlePlayerRoomShare);
+
+  // Dynamic cap based on remaining average per slot so bots tighten spending if they spent early
+  const avgMultiplier =
+    slotsLeft === 1
+      ? 1.5
+      : card.player.ovr >= 86
+      ? 2.15
+      : card.player.ovr >= 80
+      ? 1.55
+      : 1.05;
+  const dynamicPacingCap =
+    slotsLeft === 1
+      ? bot.budgetM
+      : Math.round(avgPerSlot * avgMultiplier);
+
+  const maxAllowedByBudget = Math.min(afterReserve, singleStarCap, dynamicPacingCap);
+
+  // Positional balance toward 1 GOL + (4 DEF, 3 MEI, 3 ATA) or (2 DEF, 1 MEI, 1 ATA)
+  const group = getPositionalGroup(card.player.position);
+  const targetCount =
+    targetSize === 5
+      ? group === 'GOL'
+        ? 1
+        : group === 'DEF'
+        ? 2
+        : 1
+      : group === 'GOL'
+      ? 1
+      : group === 'DEF'
+      ? 4
+      : 3;
+  const currentGroupCount = bot.players.filter(
+    (p) => getPositionalGroup(p.position) === group
+  ).length;
+
+  let needMult = 1;
+  if (group === 'GOL') {
+    needMult = currentGroupCount === 0 ? 1.15 : 0.05;
+  } else if (currentGroupCount < targetCount) {
+    needMult = 1.08;
+  } else if (currentGroupCount === targetCount) {
+    needMult = 0.62;
+  } else {
+    needMult = 0.28;
+  }
+
+  const affinity = stableBotAffinity(bot.id, card.id);
+  const fairBotMax = Math.round(ovrValuation * needMult * affinity);
+
+  return Math.max(0, Math.min(bot.budgetM, maxAllowedByBudget, fairBotMax));
+}
+
+export function selectBotAuctionBid(params: {
+  clubs: Club[];
+  card: CardAuctionLot;
+  roomStartingBudgetM: number;
+  targetSize?: 5 | 11;
+  allowUserClub?: boolean;
+}): { bot: Club; bidAmountM: number } | null {
+  const { clubs, card, roomStartingBudgetM, targetSize = 11, allowUserClub = false } = params;
+  const scale = Math.max(0.25, roomStartingBudgetM / 500) * (targetSize === 5 ? 1.45 : 1);
+
+  const minStep = card.leadingClubId
+    ? Math.max(
+        1,
+        Math.round(
+          scale * (card.player.ovr >= 85 ? 5 : card.player.ovr >= 80 ? 3 : 1)
+        )
+      )
+    : 0;
+  const minRequired = card.leadingClubId ? card.currentBidM + minStep : card.currentBidM;
+
+  const eligible = clubs
+    .filter(
+      (c) =>
+        (allowUserClub || !c.isUser) &&
+        c.players.length < targetSize &&
+        c.id !== card.leadingClubId
+    )
+    .map((c) => ({
+      club: c,
+      maxBid: computeBotMaxBidM(c, card, roomStartingBudgetM, targetSize, allowUserClub),
+    }))
+    .filter((entry) => entry.maxBid >= minRequired && entry.club.budgetM >= minRequired)
+    .sort((a, b) => b.maxBid - a.maxBid);
+
+  if (eligible.length === 0) return null;
+
+  // Let top 2 keenest bots alternate/battle rather than always the exact same bot
+  const pickIdx =
+    eligible.length > 1 && Math.random() < 0.42 ? 1 : 0;
+  const chosen = eligible[pickIdx];
+
+  if (!card.leadingClubId) {
+    return { bot: chosen.club, bidAmountM: card.currentBidM };
+  }
+
+  const headroom = chosen.maxBid - card.currentBidM;
+  const maxDynamicJump = Math.max(
+    minStep,
+    Math.round(scale * (card.player.ovr >= 85 ? 14 : card.player.ovr >= 80 ? 8 : 3))
+  );
+  const dynamicStep = Math.max(
+    minStep,
+    Math.min(maxDynamicJump, Math.round(headroom * 0.42))
+  );
+  const bidAmountM = Math.min(chosen.maxBid, chosen.club.budgetM, card.currentBidM + dynamicStep);
+  if (bidAmountM <= card.currentBidM) return null;
+
+  return { bot: chosen.club, bidAmountM };
+}
+
+function pickMixedOvrSlice(players: Player[], count: number): Player[] {
+  const sorted = [...players].sort((a, b) => b.ovr - a.ovr);
+  if (sorted.length <= count) return sorted;
+
+  const picked: Player[] = [];
+  const used = new Set<string>();
+  for (let i = 0; i < count; i++) {
+    const idx = Math.min(
+      sorted.length - 1,
+      Math.floor((i * sorted.length) / count)
+    );
+    const p = sorted[idx];
+    if (p && !used.has(p.id)) {
+      picked.push(p);
+      used.add(p.id);
+    }
+  }
+  for (const p of sorted) {
+    if (picked.length >= count) break;
+    if (!used.has(p.id)) {
+      picked.push(p);
+      used.add(p.id);
+    }
+  }
+  return picked;
+}
+
+export function createAuctionState(
+  competition: 'BRASILEIRAO' | 'CHAMPIONS',
+  startingBudgetM = 500,
+  clubsCount = 12,
+  teamSize: 5 | 11 = 11,
+  expressMode = true
+): AuctionState {
+  const primaryPool = getPoolPlayersByCompetition(competition);
+  const secondaryComp = competition === 'BRASILEIRAO' ? 'CHAMPIONS' : 'BRASILEIRAO';
+  const secondaryPool = getPoolPlayersByCompetition(secondaryComp);
+
+  // Deduplicate by player name while keeping primary competition players first on OVR ties
+  const seenNames = new Set<string>();
+  const combinedPool: Player[] = [];
+  for (const p of [...primaryPool, ...secondaryPool]) {
+    const key = p.name.toLowerCase();
+    if (!seenNames.has(key)) {
+      seenNames.add(key);
+      combinedPool.push(p);
+    }
+  }
+
+  let interleaved: Player[] = [];
+
+  if (expressMode) {
+    // Top 4 best players of EACH position:
+    // 11v11 -> 10 positions x 4 = 40 elite cards
+    // 5v5 (4+1) -> 6 main positions x 4 = 24 elite cards
+    const positionsList: Player['position'][] =
+      teamSize === 5
+        ? ['ATA', 'MEI', 'ZAG', 'GOL', 'PE', 'PD']
+        : ['ATA', 'MEI', 'ZAG', 'GOL', 'PE', 'PD', 'MC', 'VOL', 'LD', 'LE'];
+
+    const buckets: Record<string, Player[]> = {};
+    const usedIds = new Set<string>();
+
+    positionsList.forEach((pos) => {
+      const top4 = combinedPool
+        .filter((p) => p.position === pos && !usedIds.has(p.id))
+        .sort((a, b) => b.ovr - a.ovr)
+        .slice(0, 4);
+
+      let extra = 1;
+      while (top4.length < 4) {
+        top4.push(
+          buildPlayerFromSeed(
+            {
+              name: `Craque ${pos} #${extra}`,
+              pos,
+              ovr: 83 - extra,
+              age: 23 + extra,
+              nat: competition === 'BRASILEIRAO' ? 'BRA' : 'EUR',
+              num: 10 + extra,
+            },
+            'Seleção Livre',
+            'SEL',
+            competition
+          )
+        );
+        extra++;
+      }
+
+      top4.forEach((p) => usedIds.add(p.id));
+      buckets[pos] = top4;
+    });
+
+    // Interleave rounds 0..3 so all positions appear steadily (#1 stars, #2 stars, #3, #4)
+    for (let round = 0; round < 4; round++) {
+      for (const pos of positionsList) {
+        const candidate = buckets[pos]?.[round];
+        if (candidate) interleaved.push(candidate);
+      }
+    }
+  } else {
+    // Classic full 12 x X times (11v11) or 4 x X times (4+1)
+    const cardsPerClub = teamSize === 5 ? 4 : 12;
+    const totalTargetCards = cardsPerClub * Math.max(2, clubsCount);
+
+    const gkCount =
+      teamSize === 5
+        ? Math.max(2, Math.min(clubsCount, Math.round(totalTargetCards * 0.22)))
+        : Math.min(
+            Math.floor(totalTargetCards * 0.14),
+            Math.max(clubsCount + 2, Math.round(totalTargetCards / 11))
+          );
+    const defCount =
+      teamSize === 5
+        ? Math.round(totalTargetCards * 0.34)
+        : Math.round((totalTargetCards * 4) / 12);
+    const midCount =
+      teamSize === 5
+        ? Math.round(totalTargetCards * 0.22)
+        : Math.round((totalTargetCards * 4) / 12);
+    const attCount = Math.max(1, totalTargetCards - gkCount - defCount - midCount);
+
+    const gks = pickMixedOvrSlice(
+      combinedPool.filter((p) => p.position === 'GOL'),
+      gkCount
+    );
+    const defs = pickMixedOvrSlice(
+      combinedPool.filter((p) => ['ZAG', 'LD', 'LE'].includes(p.position)),
+      defCount
+    );
+    const mids = pickMixedOvrSlice(
+      combinedPool.filter((p) => ['VOL', 'MC', 'MEI'].includes(p.position)),
+      midCount
+    );
+    const atts = pickMixedOvrSlice(
+      combinedPool.filter((p) => ['PE', 'PD', 'ATA'].includes(p.position)),
+      attCount
+    );
+
+    const usedIds = new Set<string>();
+    const maxLen = Math.max(gks.length, defs.length, mids.length, atts.length);
+    for (let i = 0; i < maxLen; i++) {
+      for (const candidate of [atts[i], mids[i], defs[i], gks[i]]) {
+        if (candidate && !usedIds.has(candidate.id) && interleaved.length < totalTargetCards) {
+          interleaved.push(candidate);
+          usedIds.add(candidate.id);
+        }
+      }
+    }
+
+    for (const candidate of combinedPool) {
+      if (interleaved.length >= totalTargetCards) break;
+      if (!usedIds.has(candidate.id)) {
+        interleaved.push(candidate);
+        usedIds.add(candidate.id);
+      }
+    }
+
+    let extraIdx = 1;
+    while (interleaved.length < totalTargetCards) {
+      const posOrder = ['ATA', 'MEI', 'ZAG', 'MC', 'PE', 'LD', 'LE', 'GOL', 'VOL', 'PD'] as const;
+      const pos = posOrder[extraIdx % posOrder.length];
+      interleaved.push(
+        buildPlayerFromSeed(
+          {
+            name: `Atleta Livre #${extraIdx}`,
+            pos,
+            ovr: 68 + (extraIdx % 9),
+            age: 20 + (extraIdx % 9),
+            nat: competition === 'BRASILEIRAO' ? 'BRA' : 'EUR',
+            num: 40 + (extraIdx % 50),
+          },
+          'Agente Livre',
+          'LIV',
+          competition
+        )
+      );
+      extraIdx++;
+    }
   }
 
   const cardLots: CardAuctionLot[] = interleaved.map((p) => ({
     id: uid('card'),
-    tierLabel: p.ovr >= 85 ? 'LENDA' : p.ovr >= 81 ? 'CRAQUE' : 'PROMESSA',
+    tierLabel: p.ovr >= 85 ? 'LENDA' : p.ovr >= 80 ? 'CRAQUE' : 'PROMESSA',
     player: p,
-    currentBidM: Math.max(12, Math.round(p.valueM * 0.72)),
+    currentBidM: getAuctionCardStartBidM(p.ovr, startingBudgetM),
     leadingClubId: null,
     leadingName: 'Sem lances',
-    secondsLeft: 6,
+    secondsLeft: 3,
     resolved: false,
   }));
 
   return {
     isOpen: true,
-    mode: 'SQUAD_45MIN',
+    mode: 'CARD_1V1',
+    expressMode,
     startTimeLabel: '09:00',
-    durationMinutes: 45,
-    secondsRemaining: 45 * 60,
+    durationMinutes: 0,
+    secondsRemaining: 0,
     finalized: false,
-    squadLots,
     cardLots,
     activeCardIndex: 0,
   };
 }
 
+function buildWorstSystemPlayer(
+  club: Club,
+  pos: Player['position'],
+  competition: 'BRASILEIRAO' | 'CHAMPIONS',
+  seq: number,
+  ovrRange: 'WORST' | 'AUTO_76' = 'WORST'
+): Player {
+  const sysNames = [
+    'Zé Carlos', 'Claudinho', 'Beto', 'Juninho', 'Valdir', 'Edinho',
+    'Marquinhos', 'Tonho', 'Cássio Jr', 'Dudu Silva', 'Nando', 'Cleber',
+    'Régis', 'Gilmar', 'Serginho', 'Neto', 'Léo Souza', 'Adriano',
+  ];
+  const baseNames = [
+    'Lucas Alves', 'Matheus Costa', 'Gabriel Rocha', 'Rafael Lima', 'Bruno Martins',
+    'Gustavo Dias', 'Thiago Ribeiro', 'Vitor Gomes', 'Caio Ferreira', 'Pedro Moraes',
+    'Felipe Duarte', 'Henrique Nogueira', 'Igor Teixeira', 'Danilo Castro',
+    'Renato Campos', 'Murilo Braga', 'Vinícius Prado', 'Arthur Mendes',
+  ];
+  // Uniform OVR 76 for every club so unfilled positions stay equal & competitive,
+  // and ONLY auction winners get higher OVR players!
+  const ovr = ovrRange === 'AUTO_76' ? 76 : 56 + (seq % 7);
+  const poolNames = ovrRange === 'AUTO_76' ? baseNames : sysNames;
+  return buildPlayerFromSeed(
+    {
+      name: `${poolNames[seq % poolNames.length]} (${club.identity.sigla})`,
+      pos,
+      ovr,
+      age: ovrRange === 'AUTO_76' ? 23 + (seq % 5) : 19 + (seq % 14),
+      nat: competition === 'BRASILEIRAO' ? 'BRA' : 'EUR',
+      num: ovrRange === 'AUTO_76' ? 12 + (seq % 25) : 70 + (seq % 29),
+    },
+    ovrRange === 'AUTO_76' ? `${club.identity.shortName} Padrão` : `${club.identity.shortName} Reserva`,
+    club.identity.sigla,
+    competition
+  );
+}
+
+export function getStarterBaseConfig(startingBudgetM = 500, teamSize: 5 | 11 = 11): {
+  slots: Player['position'][];
+  feeM: number;
+} {
+  const slots: Player['position'][] =
+    teamSize === 5
+      ? ['GOL', 'ZAG']
+      : ['GOL', 'ZAG', 'ZAG', 'LD', 'MC', 'ATA'];
+  const pct = teamSize === 5 ? 0.12 : 0.14;
+  const feeM = Math.max(10, Math.round(startingBudgetM * pct));
+  return { slots, feeM };
+}
+
+export function buildStarterBasePlayersForClub(
+  club: Club,
+  competition: 'BRASILEIRAO' | 'CHAMPIONS',
+  teamSize: 5 | 11 = 11
+): Player[] {
+  const { slots } = getStarterBaseConfig(500, teamSize);
+  const existing = [...club.players];
+  let seq = 0;
+  for (const pos of slots) {
+    if (existing.length >= slots.length) break;
+    const alreadyHasSamePos = existing.filter((p) => p.position === pos).length;
+    const targetSamePos = slots.filter((s) => s === pos).length;
+    if (alreadyHasSamePos < targetSamePos) {
+      existing.push(buildWorstSystemPlayer(club, pos, competition, seq++, 'AUTO_76'));
+    } else {
+      existing.push(buildWorstSystemPlayer(club, pos, competition, seq++, 'AUTO_76'));
+    }
+  }
+  return existing;
+}
+
+export function resolveAuctionCardForBots(
+  clubs: Club[],
+  card: CardAuctionLot,
+  roomStartingBudgetM = 500,
+  targetSize: 5 | 11 = 11,
+  allowUserClub = false
+): { clubs: Club[]; resolvedCard: CardAuctionLot } {
+  if (card.resolved) return { clubs, resolvedCard: card };
+
+  const workingClubs = clubs.map((c) => ({ ...c, players: [...c.players] }));
+  const ownedIds = new Set(workingClubs.flatMap((c) => c.players.map((p) => p.id)));
+  if (ownedIds.has(card.player.id)) {
+    return {
+      clubs: workingClubs,
+      resolvedCard: { ...card, resolved: true, secondsLeft: 0 },
+    };
+  }
+
+  let tempCard = { ...card };
+  // If user skipped while someone already led or no one led yet, let bots settle fast
+  if (!tempCard.leadingClubId || tempCard.leadingClubId) {
+    for (let round = 0; round < 3; round++) {
+      const decision = selectBotAuctionBid({
+        clubs: workingClubs,
+        card: tempCard,
+        roomStartingBudgetM,
+        targetSize,
+        allowUserClub,
+      });
+      if (!decision) break;
+      tempCard = {
+        ...tempCard,
+        currentBidM: decision.bidAmountM,
+        leadingClubId: decision.bot.id,
+        leadingName: decision.bot.identity.shortName,
+      };
+    }
+  }
+
+  if (tempCard.leadingClubId) {
+    const winnerIdx = workingClubs.findIndex((c) => c.id === tempCard.leadingClubId);
+    const winner = workingClubs[winnerIdx];
+    if (winner && winner.players.length < targetSize && winner.budgetM >= tempCard.currentBidM) {
+      const nextPlayers = [...winner.players, tempCard.player];
+      const lineup = autoSetLineup(nextPlayers, winner.tactics.formation);
+      workingClubs[winnerIdx] = {
+        ...winner,
+        budgetM: winner.budgetM - tempCard.currentBidM,
+        players: nextPlayers,
+        ...lineup,
+      };
+    }
+  }
+
+  return {
+    clubs: workingClubs,
+    resolvedCard: {
+      ...tempCard,
+      secondsLeft: 0,
+      resolved: true,
+    },
+  };
+}
+
+export function applyExpressAuctionModeToRoom(room: Room): Room {
+  if (room.auction.finalized) return room;
+  const targetSize = getRoomTeamSize(room);
+  const startingBudgetM = room.startingBudgetM ?? 500;
+  const top4Auction = createAuctionState(
+    room.competition,
+    startingBudgetM,
+    room.clubs.length,
+    targetSize,
+    true
+  );
+
+  // Exclude players already signed in this room if user switched mid-auction
+  const ownedNames = new Set(
+    room.clubs.flatMap((c) => c.players.map((p) => p.name.toLowerCase()))
+  );
+  const filteredLots = top4Auction.cardLots.filter(
+    (card) => !ownedNames.has(card.player.name.toLowerCase())
+  );
+  const nextLots = filteredLots.length > 0 ? filteredLots : top4Auction.cardLots;
+
+  return {
+    ...room,
+    auction: {
+      ...top4Auction,
+      cardLots: nextLots,
+      activeCardIndex: 0,
+    },
+    marketListings: createMarketListingsForRoom(
+      room.id,
+      room.competition,
+      room.clubs,
+      nextLots
+    ),
+  };
+}
+
+export function switchRoomToClassicAuction(room: Room): Room {
+  if (room.auction.finalized) return room;
+  const targetSize = getRoomTeamSize(room);
+  const startingBudgetM = room.startingBudgetM ?? 500;
+  const resetClubs = room.clubs.map((c) => ({
+    ...c,
+    budgetM: startingBudgetM,
+    players: [],
+    starterIds: new Array(targetSize).fill(''),
+    benchIds: [],
+    reserveIds: [],
+  }));
+  const classicAuction = createAuctionState(
+    room.competition,
+    startingBudgetM,
+    resetClubs.length,
+    targetSize,
+    false
+  );
+  return {
+    ...room,
+    clubs: resetClubs,
+    auction: classicAuction,
+    marketListings: createMarketListingsForRoom(
+      room.id,
+      room.competition,
+      resetClubs,
+      classicAuction.cardLots
+    ),
+  };
+}
+
+export function finalizeAuctionRosters(
+  clubs: Club[],
+  cardLots: CardAuctionLot[],
+  competition: 'BRASILEIRAO' | 'CHAMPIONS',
+  roomStartingBudgetM = 500,
+  targetSize: 5 | 11 = 11,
+  options?: { draftForUser?: boolean; expressMode?: boolean }
+): Club[] {
+  const draftForUser = options?.draftForUser ?? false;
+  const expressMode = options?.expressMode ?? false;
+  const workingClubs = clubs.map((c) => ({ ...c, players: [...c.players] }));
+  const ownedPlayerIds = new Set(workingClubs.flatMap((c) => c.players.map((p) => p.id)));
+
+  // 1. Settle remaining unresolved cards among clubs with fewer than targetSize players
+  const settledCardLots = cardLots.map((card) => ({ ...card }));
+  for (const card of settledCardLots) {
+    if (card.resolved || ownedPlayerIds.has(card.player.id)) continue;
+
+    if (card.leadingClubId) {
+      const leader = workingClubs.find((c) => c.id === card.leadingClubId);
+      if (leader && leader.players.length < targetSize && leader.budgetM >= card.currentBidM) {
+        leader.budgetM -= card.currentBidM;
+        leader.players.push(card.player);
+        ownedPlayerIds.add(card.player.id);
+        card.resolved = true;
+        continue;
+      }
+    }
+
+    let tempCard = { ...card };
+    for (let round = 0; round < 4; round++) {
+      const decision = selectBotAuctionBid({
+        clubs: workingClubs,
+        card: tempCard,
+        roomStartingBudgetM,
+        targetSize,
+        allowUserClub: draftForUser,
+      });
+      if (!decision) break;
+      tempCard = {
+        ...tempCard,
+        currentBidM: decision.bidAmountM,
+        leadingClubId: decision.bot.id,
+        leadingName: decision.bot.identity.shortName,
+      };
+    }
+
+    if (tempCard.leadingClubId) {
+      const winner = workingClubs.find((c) => c.id === tempCard.leadingClubId);
+      if (winner && winner.players.length < targetSize && winner.budgetM >= tempCard.currentBidM) {
+        winner.budgetM -= tempCard.currentBidM;
+        winner.players.push(tempCard.player);
+        ownedPlayerIds.add(tempCard.player.id);
+        card.leadingClubId = winner.id;
+        card.leadingName = winner.identity.shortName;
+        card.currentBidM = tempCard.currentBidM;
+      }
+    }
+    card.resolved = true;
+  }
+
+  // 2 & 3. In Classic mode only, distribute unsold players.
+  // In Express (Top-4 per position) mode: DO NOT give away unsold stars for free!
+  // Everyone who didn't buy a position receives the EXACT same equal competitive 76 OVR player,
+  // so ONLY clubs that actually won players in the auction get higher OVR stars.
+  if (!expressMode) {
+    const unsoldPool = settledCardLots
+      .filter((card) => !ownedPlayerIds.has(card.player.id))
+      .map((card) => card.player)
+      .sort((a, b) => a.ovr - b.ovr);
+
+    let safety = 0;
+    while (safety < 500 && unsoldPool.length > 0) {
+      safety++;
+      const needy = workingClubs
+        .filter((c) => c.players.length < targetSize)
+        .sort((a, b) => a.players.length - b.players.length);
+      if (needy.length === 0) break;
+
+      const target = needy[0];
+      const hasGk = target.players.some((p) => p.position === 'GOL');
+      let pickIdx = 0;
+      if (!hasGk) {
+        const gkIdx = unsoldPool.findIndex((p) => p.position === 'GOL');
+        if (gkIdx >= 0) pickIdx = gkIdx;
+      } else {
+        const outfieldIdx = unsoldPool.findIndex((p) => p.position !== 'GOL');
+        if (outfieldIdx >= 0) pickIdx = outfieldIdx;
+      }
+
+      const [picked] = unsoldPool.splice(pickIdx, 1);
+      if (picked) {
+        target.players.push(picked);
+      }
+    }
+  }
+
+  // 4. Fill remaining empty positions for every club so all teams are complete & competitive
+  const outfieldCycle: Player['position'][] =
+    targetSize === 5
+      ? ['ZAG', 'MEI', 'ZAG', 'ATA']
+      : ['ZAG', 'ZAG', 'LD', 'LE', 'VOL', 'MC', 'MEI', 'PE', 'PD', 'ATA'];
+  const desiredOutfieldStarters = targetSize - 1;
+  const desiredTotalSquad = targetSize === 5 ? 8 : 16;
+
+  return workingClubs.map((club) => {
+    const defaultForm: FormationId =
+      targetSize === 5 && FORMATIONS[club.tactics.formation]?.length !== 5
+        ? '1-2-1 (4+1)'
+        : targetSize === 11 && FORMATIONS[club.tactics.formation]?.length !== 11
+        ? '4-3-3 Ofensivo'
+        : club.tactics.formation;
+    const targetSlots = FORMATIONS[defaultForm];
+    const minZagsNeeded = targetSlots.filter((s) => s.label === 'ZAG').length;
+
+    let seq = 0;
+    while (
+      club.players.length < desiredTotalSquad ||
+      !club.players.some((p) => p.position === 'GOL') ||
+      club.players.filter((p) => p.position === 'ZAG').length < minZagsNeeded ||
+      club.players.filter((p) => p.position !== 'GOL').length < desiredOutfieldStarters
+    ) {
+      const gkCountInClub = club.players.filter((p) => p.position === 'GOL').length;
+      const zagCountInClub = club.players.filter((p) => p.position === 'ZAG').length;
+      const outfieldCount = club.players.length - gkCountInClub;
+
+      const currentLineup = autoSetLineup(club.players, defaultForm);
+      const missingSlotIdx = targetSlots.findIndex((slot, idx) => {
+        const pid = currentLineup.starterIds[idx];
+        const pl = club.players.find((p) => p.id === pid);
+        return !pl || !canPlayerPlaySlot(pl, slot, idx);
+      });
+
+      let pos: Player['position'];
+      if (gkCountInClub === 0) {
+        pos = 'GOL';
+      } else if (zagCountInClub < minZagsNeeded) {
+        pos = 'ZAG';
+      } else if (missingSlotIdx > 0) {
+        pos = targetSlots[missingSlotIdx].label;
+      } else if (outfieldCount < desiredOutfieldStarters) {
+        pos = outfieldCycle[outfieldCount % outfieldCycle.length];
+      } else if (gkCountInClub < 2 && club.players.length >= targetSize && club.players.length < desiredTotalSquad) {
+        pos = 'GOL';
+      } else {
+        pos = outfieldCycle[outfieldCount % outfieldCycle.length];
+      }
+
+      // In Top-4 Express mode, EVERY unfilled slot gets an identical competitive OVR 76 player
+      const fillRange = expressMode || draftForUser ? 'AUTO_76' : 'WORST';
+      club.players.push(buildWorstSystemPlayer(club, pos, competition, seq++, fillRange));
+      if (seq > 24) break;
+    }
+
+    const lineup = autoSetLineup(club.players, defaultForm);
+    return {
+      ...club,
+      tactics: { ...club.tactics, formation: defaultForm },
+      ...lineup,
+    };
+  });
+}
+
 export function fillRemainingSquadIfNeeded(
   club: Club,
-  competition: 'BRASILEIRAO' | 'CHAMPIONS'
+  competition: 'BRASILEIRAO' | 'CHAMPIONS',
+  targetSize: 5 | 11 = 11
 ): Club {
-  if (club.players.length >= 18) {
-    const lineup = autoSetLineup(club.players, club.tactics.formation);
-    return { ...club, ...lineup };
+  const minPlayers = targetSize === 5 ? 8 : 18;
+  const formation: FormationId =
+    targetSize === 5 && FORMATIONS[club.tactics.formation]?.length !== 5
+      ? '1-2-1 (4+1)'
+      : targetSize === 11 && FORMATIONS[club.tactics.formation]?.length !== 11
+      ? '4-3-3 Ofensivo'
+      : club.tactics.formation;
+
+  if (club.players.length >= minPlayers) {
+    const lineup = autoSetLineup(club.players, formation);
+    return { ...club, tactics: { ...club.tactics, formation }, ...lineup };
   }
 
   const baseRoster = createGenericRoster(
@@ -339,7 +1167,7 @@ export function fillRemainingSquadIfNeeded(
 
   // Prioritize missing positions first
   for (const candidate of baseRoster) {
-    if (nextPlayers.length >= 18) break;
+    if (nextPlayers.length >= minPlayers) break;
     const samePosCount = nextPlayers.filter((p) => p.position === candidate.position).length;
     if (!currentNames.has(candidate.name.toLowerCase()) && samePosCount < 2) {
       nextPlayers.push(candidate);
@@ -348,16 +1176,17 @@ export function fillRemainingSquadIfNeeded(
   }
 
   for (const candidate of baseRoster) {
-    if (nextPlayers.length >= 18) break;
+    if (nextPlayers.length >= minPlayers) break;
     if (!currentNames.has(candidate.name.toLowerCase())) {
       nextPlayers.push(candidate);
       currentNames.add(candidate.name.toLowerCase());
     }
   }
 
-  const lineup = autoSetLineup(nextPlayers, club.tactics.formation);
+  const lineup = autoSetLineup(nextPlayers, formation);
   return {
     ...club,
+    tactics: { ...club.tactics, formation },
     players: nextPlayers,
     ...lineup,
   };
@@ -371,8 +1200,13 @@ function buildClub(params: {
   identity: ClubIdentity;
   players: Player[];
   budgetM?: number;
+  teamSize?: TeamSizeMode;
+  tactics?: TeamTactics;
 }): Club {
-  const lineup = autoSetLineup(params.players, '4-3-3 Ofensivo');
+  const teamSize: 5 | 11 = params.teamSize === 5 ? 5 : 11;
+  const formation: FormationId =
+    params.tactics?.formation ?? (teamSize === 5 ? '1-2-1 (4+1)' : '4-3-3 Ofensivo');
+  const lineup = autoSetLineup(params.players, formation);
   return {
     id: uid('club'),
     roomId: params.roomId,
@@ -380,13 +1214,13 @@ function buildClub(params: {
     managerName: params.managerName,
     managerCode: params.managerCode,
     identity: params.identity,
-    budgetM: params.budgetM ?? 180,
+    budgetM: params.budgetM ?? 500,
     morale: 90,
     starterIds: lineup.starterIds,
     benchIds: lineup.benchIds,
     reserveIds: lineup.reserveIds,
     players: params.players,
-    tactics: { ...DEFAULT_TACTICS },
+    tactics: params.tactics ? { ...params.tactics, formation } : { ...DEFAULT_TACTICS, formation },
     scouts: [],
     points: 0,
     played: 0,
@@ -397,6 +1231,12 @@ function buildClub(params: {
     goalsAgainst: 0,
     form: [],
     trainedThisRound: 0,
+    winStreak: 0,
+    bestWinStreak: 0,
+    cleanSheets: 0,
+    managerXp: 0,
+    claimedMissionIds: [],
+    stylesWonWith: [],
   };
 }
 
@@ -415,14 +1255,19 @@ export function createRoom(params: {
   userProfile: UserProfile;
   includeUser: boolean;
   maxClubs?: number;
+  teamSize?: TeamSizeMode;
+  startingBudgetM?: number;
+  auctionStyle?: 'EXPRESS' | 'CLASSIC';
 }): Room {
   const roomId = uid('room');
   const clubsCount = params.maxClubs ?? 12;
+  const teamSize: 5 | 11 = params.teamSize === 5 ? 5 : 11;
+  const startingBudgetM = Math.max(100, Math.min(2000, Math.round(params.startingBudgetM ?? 500)));
+  const useExpressAuction = (params.auctionStyle ?? 'EXPRESS') === 'EXPRESS';
   const clubs: Club[] = [];
   const seeds = REAL_CLUB_SEEDS.filter((s) => s.competition === params.competition);
 
   if (params.includeUser) {
-    // User starts auction with empty squad and builds it by buying a whole team or player-by-player!
     clubs.push(
       buildClub({
         roomId,
@@ -431,7 +1276,8 @@ export function createRoom(params: {
         managerCode: params.userProfile.userCode,
         identity: params.userClubIdentity,
         players: [],
-        budgetM: 180,
+        budgetM: startingBudgetM,
+        teamSize,
       })
     );
   }
@@ -440,16 +1286,6 @@ export function createRoom(params: {
   while (clubs.length < clubsCount) {
     const preset = BOT_CLUB_PRESETS[presetIdx % BOT_CLUB_PRESETS.length];
     const seed = seeds[(presetIdx + 1) % Math.max(1, seeds.length)];
-    const players =
-      seed && presetIdx < seeds.length - 1
-        ? createSquadFromClubSeed(seed)
-        : createGenericRoster(
-            preset.sigla,
-            preset.fullName,
-            params.competition,
-            presetIdx % 3 === 0 ? 2 : presetIdx % 3 === 1 ? 0 : -1
-          );
-
     const identity: ClubIdentity = {
       fullName: preset.fullName,
       shortName: preset.shortName,
@@ -466,8 +1302,19 @@ export function createRoom(params: {
         managerName: `Técnico ${preset.sigla}`,
         managerCode: `BOT-${100 + presetIdx}`,
         identity,
-        players,
-        budgetM: 150 + (presetIdx % 4) * 15,
+        players: params.includeUser
+          ? []
+          : seed && presetIdx < seeds.length - 1
+          ? createSquadFromClubSeed(seed)
+          : createGenericRoster(
+              preset.sigla,
+              preset.fullName,
+              params.competition,
+              presetIdx % 3 === 0 ? 2 : presetIdx % 3 === 1 ? 0 : -1
+            ),
+        budgetM: startingBudgetM,
+        teamSize,
+        tactics: buildBotDistinctTactics(presetIdx, teamSize),
       })
     );
     presetIdx++;
@@ -481,12 +1328,19 @@ export function createRoom(params: {
     params.format === 'MATA_MATA'
   );
   const totalRounds = Math.max(...fixtures.map((f) => f.round), 22);
+  const auction = createAuctionState(
+    params.competition,
+    startingBudgetM,
+    clubs.length,
+    teamSize,
+    useExpressAuction
+  );
   const marketListings = createMarketListingsForRoom(
     roomId,
     params.competition,
-    clubs
+    clubs,
+    auction.cardLots
   );
-  const auction = createAuctionState(params.competition);
 
   return {
     id: roomId,
@@ -502,6 +1356,8 @@ export function createRoom(params: {
     marketRule: params.marketRule,
     auctionStartTime: '09:00',
     maxClubs: clubsCount,
+    teamSize,
+    startingBudgetM,
     currentRound: 1,
     totalRounds,
     status: 'IN_PROGRESS',
@@ -527,7 +1383,9 @@ export function createRoom(params: {
 
 export function createInitialRooms(
   userClubIdentity: ClubIdentity,
-  userProfile: UserProfile
+  userProfile: UserProfile,
+  startingBudgetM = 500,
+  teamSize: TeamSizeMode = 11
 ): Room[] {
   const rooms: Room[] = [];
   for (let i = 1; i <= 6; i++) {
@@ -550,6 +1408,8 @@ export function createInitialRooms(
         userProfile,
         includeUser: i === 1,
         maxClubs: 12,
+        teamSize,
+        startingBudgetM,
       })
     );
   }
@@ -605,8 +1465,23 @@ export function simulateSingleFixture(
   const hStr = getTeamStrength(home);
   const aStr = getTeamStrength(away);
 
-  const homeDiff = (hStr.attack - aStr.defense + 2.5) / 10;
-  const awayDiff = (aStr.attack - hStr.defense) / 10;
+  const teamSize: 5 | 11 = home.starterIds.length === 5 ? 5 : 11;
+  const homeMatchup = evaluateTacticalMatchup(home.tactics, away.tactics, teamSize, home, away);
+  const awayMatchup = evaluateTacticalMatchup(away.tactics, home.tactics, teamSize, away, home);
+  const homeChem = evaluateSquadChemistry(home);
+  const awayChem = evaluateSquadChemistry(away);
+
+  const hAtkTotal =
+    hStr.attack * (1 + homeMatchup.attackEdge + homeChem.attackBonus);
+  const hDefTotal =
+    hStr.defense * (1 + homeMatchup.defenseEdge + homeChem.defenseBonus);
+  const aAtkTotal =
+    aStr.attack * (1 + awayMatchup.attackEdge + awayChem.attackBonus);
+  const aDefTotal =
+    aStr.defense * (1 + awayMatchup.defenseEdge + awayChem.defenseBonus);
+
+  const homeDiff = (hAtkTotal - aDefTotal + 2.5) / 10;
+  const awayDiff = (aAtkTotal - hDefTotal) / 10;
 
   const expectedHome = Math.max(0.35, Math.min(3.8, 1.35 + homeDiff * 0.55));
   const expectedAway = Math.max(0.25, Math.min(3.4, 1.15 + awayDiff * 0.55));
@@ -690,9 +1565,31 @@ export function simulateSingleFixture(
     });
   }
 
-  if (Math.random() < 0.45) {
-    const targetClub = Math.random() < 0.5 ? home : away;
-    const p = pickAssister(targetClub);
+  const homeHard =
+    home.tactics.opponentPlan?.tackleIntensity === 'HARD' ||
+    (home.tactics.opponentPlan?.hardTacklePlayerIds?.length ?? 0) > 0;
+  const awayHard =
+    away.tactics.opponentPlan?.tackleIntensity === 'HARD' ||
+    (away.tactics.opponentPlan?.hardTacklePlayerIds?.length ?? 0) > 0;
+  const yellowProb = 0.45 + (homeHard ? 0.14 : 0) + (awayHard ? 0.14 : 0);
+
+  if (Math.random() < yellowProb) {
+    const targetClub =
+      homeHard && !awayHard && Math.random() < 0.65
+        ? home
+        : awayHard && !homeHard && Math.random() < 0.65
+        ? away
+        : Math.random() < 0.5
+        ? home
+        : away;
+    const assignedMarkers = targetClub.tactics.opponentPlan?.manMarks
+      ?.filter((m) => m.intensity === 'HARD_TACKLE')
+      .map((m) => targetClub.players.find((pl) => pl.id === m.markerPlayerId))
+      .filter((pl): pl is Player => Boolean(pl));
+    const p =
+      assignedMarkers && assignedMarkers.length > 0 && Math.random() < 0.65
+        ? assignedMarkers[Math.floor(Math.random() * assignedMarkers.length)]
+        : pickAssister(targetClub);
     if (p) {
       yellows.push({ clubId: targetClub.id, playerId: p.id });
       events.push({
@@ -700,7 +1597,9 @@ export function simulateSingleFixture(
         type: 'YELLOW',
         teamId: targetClub.id,
         playerName: p.shortName,
-        description: `Cartão amarelo para ${p.shortName} (${targetClub.identity.sigla}).`,
+        description: `Cartão amarelo para ${p.shortName} (${targetClub.identity.sigla})${
+          targetClub.tactics.opponentPlan?.tackleIntensity === 'HARD' ? ' por chegada forte' : ''
+        }.`,
       });
     }
   }
@@ -812,8 +1711,24 @@ export function applyMatchResultToRoom(
       };
     });
 
+    const payout = calculateMatchPayout({
+      goalsFor: gf,
+      goalsAgainst: ga,
+      won: win,
+      draw,
+      prevWinStreak: club.winStreak ?? 0,
+    });
+    const nextBestStreak = Math.max(club.bestWinStreak ?? 0, payout.nextWinStreak);
+    const nextCleanSheets = (club.cleanSheets ?? 0) + (ga === 0 ? 1 : 0);
+    const prevStyles = club.stylesWonWith || [];
+    const nextStylesWon =
+      win && !prevStyles.includes(club.tactics.playStyle)
+        ? [...prevStyles, club.tactics.playStyle]
+        : prevStyles;
+
     return {
       ...club,
+      budgetM: club.budgetM + payout.totalCashM,
       players: updatedPlayers,
       played: club.played + 1,
       wins: club.wins + (win ? 1 : 0),
@@ -824,6 +1739,11 @@ export function applyMatchResultToRoom(
       points: club.points + pts,
       morale: nextMorale,
       form: [...club.form, formChar].slice(-5),
+      winStreak: payout.nextWinStreak,
+      bestWinStreak: nextBestStreak,
+      cleanSheets: nextCleanSheets,
+      managerXp: (club.managerXp ?? 0) + payout.xpEarned,
+      stylesWonWith: nextStylesWon,
     };
   });
 
@@ -926,9 +1846,95 @@ export function advanceRoomRound(room: Room): Room {
   const nextRound = working.currentRound + 1;
   const finished = nextRound > working.totalRounds;
 
-  const updatedClubs = working.clubs.map((c) =>
+  let workingClubs = working.clubs.map((c) =>
     tickClubBetweenRounds(c, working.competition)
   );
+
+  // Process bot purchases on player-listed market offers when the transfer window is open
+  let nextMarketListings = sanitizeMarketListingsForRoom({
+    ...working,
+    clubs: workingClubs,
+  });
+
+  if (working.auction.finalized && !finished && isMarketOpenForRoom(working)) {
+    const scale = Math.max(0.25, (working.startingBudgetM ?? 500) / 500);
+    const maxBotSquad = getRoomTeamSize(working) === 5 ? 11 : 22;
+    const remainingListings: MarketListing[] = [];
+
+    for (const listing of nextMarketListings) {
+      if (!listing.sellerClubId) {
+        remainingListings.push(listing);
+        continue;
+      }
+      const seller = workingClubs.find((c) => c.id === listing.sellerClubId);
+      if (!seller || !seller.players.some((p) => p.id === listing.player.id)) {
+        continue;
+      }
+
+      const fairValueM = Math.max(
+        10,
+        Math.round(getOvrValuation500M(listing.player.ovr) * scale)
+      );
+      const ratio = listing.priceM / Math.max(1, fairValueM);
+      const buyChance =
+        ratio <= 0.85
+          ? 0.92
+          : ratio <= 1.05
+          ? 0.72
+          : ratio <= 1.25
+          ? 0.38
+          : ratio <= 1.45
+          ? 0.14
+          : 0;
+
+      const candidateBots = workingClubs
+        .filter(
+          (c) =>
+            !c.isUser &&
+            c.id !== listing.sellerClubId &&
+            c.budgetM >= listing.priceM &&
+            c.players.length < maxBotSquad &&
+            !c.players.some((p) => p.id === listing.player.id)
+        )
+        .sort((a, b) => b.budgetM - a.budgetM);
+
+      const buyer =
+        buyChance > 0 && candidateBots.length > 0 && Math.random() < buyChance
+          ? candidateBots[Math.floor(Math.random() * Math.min(3, candidateBots.length))]
+          : null;
+
+      if (!buyer) {
+        remainingListings.push(listing);
+        continue;
+      }
+
+      workingClubs = workingClubs.map((c) => {
+        if (c.id === buyer.id) {
+          const nextPlayers = [...c.players, listing.player];
+          const lineup = autoSetLineup(nextPlayers, c.tactics.formation);
+          return {
+            ...c,
+            budgetM: c.budgetM - listing.priceM,
+            players: nextPlayers,
+            ...lineup,
+          };
+        }
+        if (c.id === seller.id) {
+          const remainingPlayers = c.players.filter((p) => p.id !== listing.player.id);
+          const lineup = autoSetLineup(remainingPlayers, c.tactics.formation);
+          return {
+            ...c,
+            budgetM: c.budgetM + listing.priceM,
+            players: remainingPlayers,
+            ...lineup,
+          };
+        }
+        return c;
+      });
+    }
+
+    nextMarketListings = remainingListings;
+  }
 
   const updatedFixtures = working.fixtures.map((f) =>
     !finished && f.round === nextRound && f.status === 'SCHEDULED'
@@ -936,11 +1942,12 @@ export function advanceRoomRound(room: Room): Room {
       : f
   );
 
-  const standings = getSortedStandings(updatedClubs);
+  const standings = getSortedStandings(workingClubs);
 
   return {
     ...working,
-    clubs: updatedClubs,
+    clubs: workingClubs,
+    marketListings: nextMarketListings,
     fixtures: updatedFixtures,
     currentRound: finished ? working.totalRounds : nextRound,
     status: finished ? 'FINISHED' : 'IN_PROGRESS',
@@ -979,15 +1986,30 @@ export function getLibertadoresBonuses(settings: AdminSettings): number[] {
 
 export function buildLibertadoresFromRooms(
   rooms: Room[],
-  settings: AdminSettings
+  settings: AdminSettings,
+  activeRoomId?: string
 ): { libertadores: LibertadoresState; updatedRooms: Room[] } {
   const bonuses = getLibertadoresBonuses(settings);
   const qualifiers: LibertadoresGroupEntry[] = [];
+
+  // Select up to 6 rooms for the 24-team (6x4) Libertadores, always prioritizing activeRoomId
+  const orderedRooms = activeRoomId
+    ? [
+        ...rooms.filter((r) => r.id === activeRoomId),
+        ...rooms.filter((r) => r.id !== activeRoomId),
+      ]
+    : rooms;
+  const qualifyingRoomIds = new Set(orderedRooms.slice(0, 6).map((r) => r.id));
 
   const updatedRooms = rooms.map((room, rIdx) => {
     const roomNum = room.roomNumber ?? rIdx + 1;
     const finishedRoom =
       room.status === 'FINISHED' ? room : simulateToEndOfRoom(room);
+
+    if (!qualifyingRoomIds.has(room.id)) {
+      return finishedRoom;
+    }
+
     const sorted = getSortedStandings(finishedRoom.clubs);
     const top4 = sorted.slice(0, 4);
 

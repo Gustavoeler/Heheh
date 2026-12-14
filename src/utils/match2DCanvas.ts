@@ -4,6 +4,7 @@ import {
   LiveTeamState,
   TacticalMatchState,
 } from './matchEngine25D';
+import { getPlayerPersonality } from './tacticsCoach';
 
 export interface InspectedPlayerInfo {
   player: Player;
@@ -89,6 +90,13 @@ export class Match2DController {
   private segStartY = 300;
   private ballTrail: TrailPoint[] = [];
   private clashPulses: ClashPulse[] = [];
+  private woodworkBanner: { x: number; y: number; age: number } | null = null;
+
+  private topLinesmanX = 740;
+  private botLinesmanX = 260;
+  private refX = 500;
+  private refY = 235;
+  private whistlePulseAge = 99;
 
   private actionElapsedSec = 0;
   private shootoutElapsedSec = 0;
@@ -393,7 +401,11 @@ export class Match2DController {
         if (!actor) {
           const h = hashString(player.id);
           // Substitutes entering mid-match jog onto the field from the sideline instead of popping in
-          const isInitialSetup = snapPositions || this.actors.size < 20;
+          const expectedMinActors = Math.max(
+            8,
+            st.home.onPitchIds.length + st.away.onPitchIds.length - 2
+          );
+          const isInitialSetup = snapPositions || this.actors.size < expectedMinActors;
           actor = {
             key,
             playerId: player.id,
@@ -509,6 +521,26 @@ export class Match2DController {
         age: 0,
       });
     }
+
+    if (next.woodworkHitAt) {
+      this.woodworkBanner = { x: next.woodworkHitAt.x, y: next.woodworkHitAt.y, age: 0 };
+      this.clashPulses.push({
+        x: next.woodworkHitAt.x,
+        y: next.woodworkHitAt.y,
+        color: '#f97316',
+        age: 0,
+      });
+    }
+
+    if (
+      next.phase !== prev.phase &&
+      (next.phase === 'OFFSIDE' ||
+        next.phase === 'SET_PIECE_FREEKICK' ||
+        next.phase === 'PENALTY_KICK' ||
+        next.phase === 'KICKOFF')
+    ) {
+      this.whistlePulseAge = 0;
+    }
   }
 
   private tick = () => {
@@ -565,12 +597,40 @@ export class Match2DController {
           this.syncActorsWithState(st, false);
           if (prevPhase === 'GOAL_SCORED' && st.phase === 'KICKOFF') {
             this.ballTrail = [];
+            // Place the ball cleanly onto the center spot while players return to their own halves
+            this.bx = 500;
+            this.by = 300;
+            this.bzHeight = 0;
+            this.segStartX = 500;
+            this.segStartY = 300;
           }
         }
       }
     }
 
     this.syncActorsWithState(st, false);
+
+    // Smoothly steer the 2 Assistant Referees ("bandeirinhas") & Main Referee
+    const offsideActive = st.phase === 'OFFSIDE';
+    const topTargetLine =
+      offsideActive && st.targetBallX >= 500
+        ? st.targetBallX
+        : st.offsideLineAwayX ?? 745;
+    const botTargetLine =
+      offsideActive && st.targetBallX < 500
+        ? st.targetBallX
+        : st.offsideLineHomeX ?? 255;
+    const refLerp = 1 - Math.exp(-7 * dt * speed);
+    this.topLinesmanX += (Math.max(46, Math.min(954, topTargetLine)) - this.topLinesmanX) * refLerp;
+    this.botLinesmanX += (Math.max(46, Math.min(954, botTargetLine)) - this.botLinesmanX) * refLerp;
+
+    const targetRefX = Math.max(120, Math.min(880, this.bx * 0.62 + 500 * 0.38));
+    const targetRefY =
+      this.by > 300
+        ? Math.max(82, this.by - 86)
+        : Math.min(518, this.by + 86);
+    this.refX += (targetRefX - this.refX) * (1 - Math.exp(-4.5 * dt * speed));
+    this.refY += (targetRefY - this.refY) * (1 - Math.exp(-4.5 * dt * speed));
 
     // Continuous 60 FPS Player Steering (zero teleportation)
     const targets = computeTargetPositions(st);
@@ -592,13 +652,14 @@ export class Match2DController {
         const isCarrier = st.carrierId === player.id;
         const isDuelDef = st.duelDefenderId === player.id;
         const isSupport = st.triangleReturnId === player.id;
+        const pers = getPlayerPersonality(player);
 
         const waveX =
-          isCarrier || isDuelDef
+          isCarrier || isDuelDef || st.phase === 'KICKOFF' || st.phase === 'OFFSIDE'
             ? 0
             : Math.sin(this.timeSec * 1.4 + slotIdx * 2.1 + (isHome ? 0 : 1.1)) * 6.5;
         const waveY =
-          isCarrier || isDuelDef
+          isCarrier || isDuelDef || st.phase === 'KICKOFF' || st.phase === 'OFFSIDE'
             ? 0
             : Math.cos(this.timeSec * 1.15 + slotIdx * 1.7 + (isHome ? 0.4 : 1.8)) * 5.2;
 
@@ -610,13 +671,15 @@ export class Match2DController {
 
         const energy = teamState.liveEnergy[player.id] ?? 85;
         const staminaFactor = 0.76 + 0.24 * (energy / 100);
-        // Scale 0..1000 engine units per second cleanly from speed stat so buttons visibly run to every pass
-        const baseMaxUnits = 128 + (player.stats.vel / 100) * 76;
+        // Scale 0..1000 engine units per second cleanly from speed stat + personality sprint bias
+        const baseMaxUnits = (128 + (player.stats.vel / 100) * 76) * (0.94 + pers.sprintBias * 0.08);
         const urgency =
-          isCarrier || isDuelDef || isSupport
-            ? 1.28
-            : st.phase === 'KICKOFF' || st.phase === 'GOAL_SCORED'
+          st.phase === 'KICKOFF' || st.phase === 'GOAL_SCORED'
+            ? 1.92
+            : st.phase === 'OFFSIDE' && isCarrier
             ? 1.55
+            : isCarrier || isDuelDef || isSupport
+            ? 1.28
             : 1.05;
         const maxSpeed = baseMaxUnits * staminaFactor * urgency * speed;
 
@@ -722,7 +785,7 @@ export class Match2DController {
     const ballMove = Math.hypot(this.bx - prevBx, this.by - prevBy);
     this.ballSpin += ballMove * 0.14;
 
-    // Age trails and clash ripples
+    // Age trails, clash ripples, woodwork callout & referee whistle
     for (let i = this.ballTrail.length - 1; i >= 0; i--) {
       this.ballTrail[i].age += dt;
       if (this.ballTrail[i].age > 0.28) this.ballTrail.splice(i, 1);
@@ -731,10 +794,109 @@ export class Match2DController {
       this.clashPulses[i].age += dt;
       if (this.clashPulses[i].age > 0.45) this.clashPulses.splice(i, 1);
     }
+    if (this.woodworkBanner) {
+      this.woodworkBanner.age += dt;
+      if (this.woodworkBanner.age > 1.1) this.woodworkBanner = null;
+    }
+    if (this.whistlePulseAge < 1.2) {
+      this.whistlePulseAge += dt;
+    }
 
     this.renderFrame(st);
     this.frameId = requestAnimationFrame(this.tick);
   };
+
+  private drawLinesman(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    isTop: boolean,
+    flagRaised: boolean
+  ) {
+    ctx.save();
+    // Ground shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(x + 1.5, y + 3, 9.5, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (flagRaised) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 14);
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.45 + pulse * 0.5})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(x, y, 16 + pulse * 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Linesman disc (distinct referee kit: bright yellow/charcoal)
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(x, y, 9.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(x, y, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Flag stick & checkered red/yellow flag!
+    const dirY = isTop ? 1 : -1;
+    const stickAngle = flagRaised
+      ? (isTop ? Math.PI * 0.5 : -Math.PI * 0.5) + Math.sin(this.timeSec * 16) * 0.18
+      : isTop
+      ? Math.PI * 0.12
+      : -Math.PI * 0.12;
+    const stickLen = flagRaised ? 21 : 13;
+    const tipX = x + Math.cos(stickAngle) * stickLen;
+    const tipY = y + Math.sin(stickAngle) * stickLen + (flagRaised ? 0 : dirY * 2);
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x + 4, y);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    // Flag cloth (larger & waving when offside is flagged)
+    const fw = flagRaised ? 12 : 7;
+    const fh = flagRaised ? 8 : 5;
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(tipX, tipY - fh / 2, fw, fh);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(tipX, tipY - fh / 2, fw / 2, fh / 2);
+    ctx.fillRect(tipX + fw / 2, tipY, fw / 2, fh / 2);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(tipX, tipY - fh / 2, fw, fh);
+
+    if (flagRaised) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      const badgeW = 94;
+      const badgeX = Math.max(54, Math.min(946, x)) - badgeW / 2;
+      const badgeY = isTop ? y + 18 : y - 34;
+      ctx.beginPath();
+      ctx.roundRect(badgeX, badgeY, badgeW, 17, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.font = '800 9.5px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('BANDEIRINHA!', badgeX + badgeW / 2, badgeY + 8.5);
+    }
+
+    ctx.restore();
+  }
 
   private renderFrame(st: TacticalMatchState) {
     this.ensureTurfCache();
@@ -744,6 +906,33 @@ export class Match2DController {
 
     ctx.save();
     ctx.scale(this.dpr * (this.cssW / WORLD_W), this.dpr * (this.cssH / WORLD_H));
+
+    // 0. Goal Net Celebration Ripple
+    if (st.phase === 'GOAL_SCORED') {
+      const rightGoal = st.targetBallX > 500;
+      const gx = rightGoal ? 958 : 18;
+      const gy = 252;
+      const wave = 0.5 + 0.5 * Math.sin(this.timeSec * 18);
+      ctx.save();
+      ctx.fillStyle = `rgba(250, 204, 21, ${0.18 + wave * 0.22})`;
+      ctx.fillRect(gx, gy, 24, 96);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.5 + wave * 0.4})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx - 2, gy - 2, 28, 100);
+      ctx.restore();
+    }
+
+    // 0b. Center-circle Kickoff pulse ring
+    if (st.phase === 'KICKOFF') {
+      const pulse = 0.5 + 0.5 * Math.sin(this.timeSec * 8);
+      ctx.save();
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.35 + pulse * 0.4})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(500, 300, 16 + pulse * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 1. Clash ripples on grass
     for (const pulse of this.clashPulses) {
@@ -755,6 +944,19 @@ export class Match2DController {
       ctx.beginPath();
       ctx.arc(pulse.x, pulse.y, 12 + p * 26, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // 1b. "NA TRAVE!" callout when shot hits goalpost
+    if (this.woodworkBanner) {
+      const p = this.woodworkBanner.age / 1.1;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - p);
+      ctx.fillStyle = '#f97316';
+      ctx.font = '900 12px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      const wx = Math.max(85, Math.min(915, this.woodworkBanner.x));
+      ctx.fillText('NA TRAVE!', wx, this.woodworkBanner.y - 16 - p * 14);
       ctx.restore();
     }
 
@@ -777,13 +979,90 @@ export class Match2DController {
       }
     }
 
+    // 2b. Offside line overlay + ball fetch guide when referee whistles offside
+    if (st.phase === 'OFFSIDE') {
+      const offsideX = Math.max(46, Math.min(954, st.targetBallX));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(offsideX, 32);
+      ctx.lineTo(offsideX, 568);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.96)';
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('IMPEDIMENTO', Math.max(92, Math.min(908, offsideX)), 48);
+
+      // Show dashed fetch path from the defending taker jogging to pick up the ball
+      const takerKey = st.carrierId
+        ? `${st.possessionSide === 'HOME' ? 'H' : 'A'}_${st.carrierId}`
+        : null;
+      const takerActor = takerKey ? this.actors.get(takerKey) : undefined;
+      if (takerActor && Math.hypot(takerActor.px - this.bx, takerActor.pz - this.by) > 22) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(takerActor.px, takerActor.pz);
+        ctx.lineTo(this.bx, this.by);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.beginPath();
+        ctx.arc(this.bx, this.by, 15, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2c. Main Referee figure patrolling midfield + whistle shockwave
+    {
+      ctx.save();
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(this.refX + 1.5, this.refY + 3, 9.5, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (this.whistlePulseAge < 0.75) {
+        const wp = this.whistlePulseAge / 0.75;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - wp) * 0.85})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(this.refX, this.refY, 10 + wp * 24, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(this.refX, this.refY, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(this.refX, this.refY, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2d. 2 Animated Assistant Referees ("Bandeirinhas") on top & bottom touchlines
+    const flagTop = st.phase === 'OFFSIDE' && st.targetBallX >= 500;
+    const flagBot = st.phase === 'OFFSIDE' && st.targetBallX < 500;
+    this.drawLinesman(ctx, this.topLinesmanX, 18, true, flagTop);
+    this.drawLinesman(ctx, this.botLinesmanX, 582, false, flagBot);
+
     // 3. Draw 22 Futebol de Botão Pieces (sorted by Y for clean overlap)
     const sortedActors = Array.from(this.actors.values()).sort((a, b) => a.pz - b.pz);
 
     for (const actor of sortedActors) {
       const teamState = actor.isHome ? st.home : st.away;
       const kit = actor.isHome ? this.homeClub.identity.homeKit : this.awayClub.identity.awayKit;
-      const isGk = actor.slotIdx === 0 || actor.player.position === 'GOL';
+      const isGk = actor.slotIdx === 0;
       const shirtHex = isGk ? '#f59e0b' : kit.shirtPrimary;
       const accentHex = isGk
         ? '#0f172a'

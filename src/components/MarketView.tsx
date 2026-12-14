@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Lock, Search, Unlock } from 'lucide-react';
+import { ArrowLeft, Lock, Search, Unlock, X } from 'lucide-react';
 import { Club, MarketListing, PositionGroup, Room } from '../types/game';
 import { isMarketOpenForRoom } from '../utils/engine';
 import { formatMoneyM, getPositionBadgeColor, getPositionGroup } from '../utils/formatters';
@@ -8,6 +8,7 @@ interface MarketViewProps {
   room: Room;
   userClub: Club;
   onBuyListing: (listing: MarketListing) => { ok: boolean; message: string };
+  onCancelListing: (listingId: string) => void;
   onBack: () => void;
 }
 
@@ -15,6 +16,7 @@ export const MarketView: React.FC<MarketViewProps> = ({
   room,
   userClub,
   onBuyListing,
+  onCancelListing,
   onBack,
 }) => {
   const [filter, setFilter] = useState<'ALL' | PositionGroup>('ALL');
@@ -33,12 +35,18 @@ export const MarketView: React.FC<MarketViewProps> = ({
         return (
           item.player.name.toLowerCase().includes(q) ||
           item.player.realClub.toLowerCase().includes(q) ||
-          item.player.position.toLowerCase().includes(q)
+          item.player.position.toLowerCase().includes(q) ||
+          item.sellerName.toLowerCase().includes(q)
         );
       }
       return true;
     })
-    .sort((a, b) => b.player.ovr - a.player.ovr);
+    .sort((a, b) => {
+      const aOwn = a.sellerClubId === userClub.id ? 1 : 0;
+      const bOwn = b.sellerClubId === userClub.id ? 1 : 0;
+      if (aOwn !== bOwn) return bOwn - aOwn;
+      return b.player.ovr - a.player.ovr;
+    });
 
   const handleBuy = (listing: MarketListing) => {
     const res = onBuyListing(listing);
@@ -83,11 +91,12 @@ export const MarketView: React.FC<MarketViewProps> = ({
               ? 'Janela de Transferências Aberta!'
               : 'Janela de Transferências Fechada'}
           </h2>
-          <p className="text-xs opacity-80">
+          <p className="text-xs opacity-85">
             Rodada atual: {room.currentRound}/{room.totalRounds} ·{' '}
             {room.marketRule === 'ALWAYS_OPEN'
               ? 'Mercado aberto entre todas as partidas'
               : 'Abre a cada 3 rodadas (das 20h às 09h)'}
+            {' · '}Jogadores do leilão entram aqui apenas se algum clube colocar à venda.
           </p>
         </div>
       </div>
@@ -143,14 +152,21 @@ export const MarketView: React.FC<MarketViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {filtered.map((item) => {
+            const isOwnListing = item.sellerClubId === userClub.id;
             const canAfford = userClub.budgetM >= item.priceM;
             return (
               <div
                 key={item.id}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5"
+                className={`bg-white rounded-2xl border p-4 space-y-2.5 ${
+                  isOwnListing ? 'border-amber-300 bg-amber-50/20' : 'border-slate-200/80'
+                }`}
               >
                 <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>Vendedor: {item.sellerName}</span>
+                  <span>
+                    {isOwnListing
+                      ? 'Seu anúncio · Recebe ao vender'
+                      : `Vendedor: ${item.sellerName}`}
+                  </span>
                   <span className="font-mono font-bold text-slate-700">
                     {formatMoneyM(item.priceM)}
                   </span>
@@ -175,23 +191,42 @@ export const MarketView: React.FC<MarketViewProps> = ({
                         {item.player.name}
                       </p>
                       <p className="text-xs text-slate-500 truncate">
-                        {item.player.realClub} · {item.player.age} anos · Energia {item.player.energy}%
+                        {item.player.realClub} · {item.player.age} anos · Energia{' '}
+                        {item.player.energy}%
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={!marketOpen || !canAfford}
-                    onClick={() => handleBuy(item)}
-                    className={`px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors ${
-                      marketOpen && canAfford
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                        : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                    }`}
-                  >
-                    Contratar {formatMoneyM(item.priceM)}
-                  </button>
+                  {isOwnListing ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCancelListing(item.id);
+                        setFeedback({
+                          ok: true,
+                          message: `${item.player.shortName} retirado da lista de vendas.`,
+                        });
+                        setTimeout(() => setFeedback(null), 2600);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-extrabold whitespace-nowrap shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Retirar
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!marketOpen || !canAfford}
+                      onClick={() => handleBuy(item)}
+                      className={`px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors ${
+                        marketOpen && canAfford
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      }`}
+                    >
+                      Contratar {formatMoneyM(item.priceM)}
+                    </button>
+                  )}
                 </div>
               </div>
             );

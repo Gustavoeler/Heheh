@@ -27,6 +27,7 @@ import {
   MarketRule,
   RoomFormat,
   ScheduleMode,
+  TeamSizeMode,
 } from '../types/game';
 
 export const ADMIN_EMAIL = 'guhzin75@gmail.com';
@@ -89,17 +90,15 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Verifique sua conexão com o Firebase.');
     }
   }
 }
-
-void testConnection();
 
 export function isVerifiedAdminUser(user: User | null): boolean {
   if (!user) return false;
@@ -159,6 +158,8 @@ export interface RemoteRoomDoc {
   matchDurationMinutes: 3 | 5 | 10;
   marketRule: MarketRule;
   maxPlayers: number;
+  startingBudgetM?: number;
+  teamSize?: TeamSizeMode;
   memberCount: number;
   memberUids: string[];
   status: 'LOBBY' | 'AUCTION' | 'IN_PROGRESS' | 'FINISHED';
@@ -256,7 +257,7 @@ export async function saveAppConfig(
   payload: Omit<RemoteAppConfig, 'updatedByUid' | 'updatedAt'>
 ): Promise<void> {
   if (!isVerifiedAdminUser(user)) {
-    throw new Error('Apenas o administrador autorizado (guhzin75@gmail.com) pode editar o prêmio e o grupo.');
+    throw new Error('Apenas a conta de administrador autorizada pode editar o prêmio e o grupo.');
   }
   const urlCheck = normalizeHttpsUrl(payload.whatsappGroupUrl);
   if (!urlCheck.valid) {
@@ -266,11 +267,11 @@ export async function saveAppConfig(
   const path = 'appConfig/global';
   try {
     await setDoc(doc(db, 'appConfig', 'global'), {
-      prizeValueText: sanitizeString(payload.prizeValueText, 40, 'R$ 500,00'),
+      prizeValueText: sanitizeString(payload.prizeValueText, 40, 'R$ 1.000,00'),
       prizeHeadline: sanitizeString(
         payload.prizeHeadline,
         100,
-        'Concorra ao prêmio oficial da temporada no CopaManager'
+        'Participe de evento e concorra a prêmio'
       ),
       whatsappGroupUrl: urlCheck.value,
       whatsappLabel: sanitizeString(payload.whatsappLabel, 50, 'Entrar no Grupo do WhatsApp'),
@@ -301,6 +302,8 @@ export interface CreateRemoteRoomParams {
   matchDurationMinutes: 3 | 5 | 10;
   marketRule: MarketRule;
   maxPlayers: number;
+  startingBudgetM?: number;
+  teamSize?: TeamSizeMode;
   isPublic: boolean;
 }
 
@@ -326,6 +329,8 @@ export async function createMultiplayerRoom(
   const safeHost = sanitizeString(displayName, 40, 'Técnico Anfitrião');
   const safeCode = sanitizeString(userCode, 20, `CM-${user.uid.slice(0, 6).toUpperCase()}`);
   const maxPlayers = Math.max(2, Math.min(12, Math.round(params.maxPlayers || 12)));
+  const startingBudgetM = Math.max(100, Math.min(2000, Math.round(params.startingBudgetM ?? 500)));
+  const teamSize: TeamSizeMode = params.teamSize === 5 ? 5 : 11;
 
   const roomPayload: RemoteRoomDoc = {
     roomId: inviteCode,
@@ -339,6 +344,8 @@ export async function createMultiplayerRoom(
     matchDurationMinutes: params.matchDurationMinutes,
     marketRule: params.marketRule,
     maxPlayers,
+    startingBudgetM,
+    teamSize,
     memberCount: 1,
     memberUids: [user.uid],
     status: 'LOBBY',

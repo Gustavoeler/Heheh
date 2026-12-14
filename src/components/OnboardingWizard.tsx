@@ -5,6 +5,7 @@ import { DEFAULT_USER_IDENTITY } from '../utils/engine';
 import { generateUserCode } from '../utils/formatters';
 import { validateCleanName } from '../utils/profanityFilter';
 import { ClubCrest } from './ClubCrest';
+import { CrestDesigner } from './CrestDesigner';
 import { SelectedRoomSession } from './LoginAndLobbyViews';
 
 interface OnboardingWizardProps {
@@ -12,7 +13,7 @@ interface OnboardingWizardProps {
   selectedSession: SelectedRoomSession | null;
   isAdmin: boolean;
   onBackToLobby: () => void;
-  onComplete: (profile: UserProfile, identity: ClubIdentity, startAuctionNow: boolean) => void;
+  onComplete: (profile: UserProfile, identity: ClubIdentity) => void;
 }
 
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
@@ -26,7 +27,16 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [fullName, setFullName] = useState(DEFAULT_USER_IDENTITY.fullName);
   const [shortName, setShortName] = useState(DEFAULT_USER_IDENTITY.shortName);
   const [sigla, setSigla] = useState(DEFAULT_USER_IDENTITY.sigla);
-  const [primaryColor, setPrimaryColor] = useState(DEFAULT_USER_IDENTITY.crest.primaryColor);
+  const [crest, setCrest] = useState<ClubIdentity['crest']>(() => ({
+    ...DEFAULT_USER_IDENTITY.crest,
+    pattern: 'diagonal',
+    borderStyle: 'single',
+    bannerStyle: 'ribbon',
+    bannerColor: '#0F172A',
+    siglaColor: '#FFFFFF',
+    starsCount: 0,
+    topOrnament: 'none',
+  }));
   const [error, setError] = useState<string | null>(null);
 
   const previewIdentity: ClubIdentity = {
@@ -34,22 +44,25 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
     fullName: fullName || 'Champions Futebol Clube',
     shortName: shortName || 'CHAMPIONS',
     sigla: sigla || 'CHA',
-    crest: {
-      ...DEFAULT_USER_IDENTITY.crest,
-      primaryColor,
-    },
+    crest,
     homeKit: {
       ...DEFAULT_USER_IDENTITY.homeKit,
-      shirtPrimary: primaryColor,
+      shirtPrimary: crest.primaryColor,
+      shirtSecondary: crest.secondaryColor,
+      shortsColor:
+        crest.secondaryColor.toUpperCase() === '#FFFFFF'
+          ? '#0F172A'
+          : crest.secondaryColor,
     },
     awayKit: {
       ...DEFAULT_USER_IDENTITY.awayKit,
-      shirtSecondary: primaryColor,
-      shortsColor: primaryColor,
+      shirtPrimary: '#FFFFFF',
+      shirtSecondary: crest.primaryColor,
+      shortsColor: crest.primaryColor,
     },
   };
 
-  const handleStart = (openAuction: boolean) => {
+  const handleStart = () => {
     const checkMgr = validateCleanName(managerName, 'Nome do Técnico');
     if (!checkMgr.valid) {
       setError(checkMgr.reason || 'Nome inválido.');
@@ -83,7 +96,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
       sigla: cleanSigla,
     };
 
-    onComplete(profile, identity, openAuction);
+    onComplete(profile, identity);
   };
 
   const sessionSummary = selectedSession
@@ -94,63 +107,76 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F5F7F6] flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-4xl bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Stadium Brand Column */}
-        <div className="lg:col-span-5 bg-[#064E3B] text-white p-7 sm:p-8 flex flex-col justify-between">
+      <div className="w-full max-w-6xl bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Live Crest Showcase Column */}
+        <div className="lg:col-span-4 bg-[#064E3B] text-white p-6 sm:p-8 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-3 mb-6">
-              <ClubCrest identity={previewIdentity} size={48} />
+            <div className="flex items-center justify-between gap-2 mb-5">
               <div>
                 <h1 className="text-2xl font-extrabold tracking-tight">CopaManager</h1>
                 <p className="text-xs text-emerald-200">{sessionSummary}</p>
               </div>
+              <button
+                type="button"
+                onClick={onBackToLobby}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Salas
+              </button>
             </div>
 
-            <h2 className="text-3xl font-bold leading-tight text-balance">
-              Agora crie seu clube antes do leilão.
-            </h2>
-            <p className="text-sm text-emerald-100/90 mt-3 leading-relaxed">
-              Personalize o nome, sigla e cor principal do seu clube para entrar no leilão de elencos e cartinhas com R$ 180M em caixa.
-            </p>
+            {/* Large Live Crest Preview */}
+            <div className="rounded-2xl bg-[#043629] border border-emerald-400/25 p-6 flex flex-col items-center text-center shadow-inner">
+              <div className="w-36 h-36 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mb-3">
+                <ClubCrest identity={previewIdentity} size={112} />
+              </div>
+              <p className="text-lg font-extrabold text-white truncate max-w-full">
+                {fullName || 'Champions Futebol Clube'}
+              </p>
+              <p className="text-xs text-emerald-200 mt-0.5">
+                {(shortName || 'CHAMPIONS').toUpperCase()} · {(sigla || 'CHA').toUpperCase()}
+              </p>
+
+              {/* Mini Table Row Preview */}
+              <div className="w-full mt-4 px-3.5 py-2 rounded-xl bg-black/25 border border-white/10 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono font-bold text-amber-300">1°</span>
+                  <ClubCrest identity={previewIdentity} size={22} />
+                  <span className="font-bold text-white truncate">
+                    {(shortName || 'CHAMPIONS').toUpperCase()}
+                  </span>
+                </div>
+                <span className="text-[11px] text-emerald-200 shrink-0">Prévia Tabela</span>
+              </div>
+            </div>
           </div>
 
-          <div className="mt-8 space-y-3 text-sm text-emerald-100">
-            <div className="flex items-center gap-3">
+          <div className="mt-6 space-y-2.5 text-xs text-emerald-100">
+            <div className="flex items-center gap-2.5">
               <Shield className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>
-                {selectedSession?.competition === 'CHAMPIONS'
-                  ? 'Competição Champions League selecionada'
-                  : 'Brasileirão com G-4 rumo à Libertadores'}
-              </span>
+              <span>Personalize formato, estampa, símbolo, borda, estrelas e cores</span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <Users className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Elencos reais + olheiros e promessas da base</span>
+              <span>Uniformes titular e reserva sincronizados automaticamente</span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Partidas ao vivo no Futebol de Botão 2.5D</span>
+              <span>Partidas ao vivo em Futebol de Botão 2.5D</span>
             </div>
           </div>
         </div>
 
-        {/* Right Form Column */}
-        <div className="lg:col-span-7 p-6 sm:p-8 space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-xl font-bold text-slate-900">Criar Seu Time</h3>
-              <p className="text-xs text-slate-500 mt-1">
-                Sala selecionada: <strong className="text-emerald-700">{sessionSummary}</strong>
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onBackToLobby}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Trocar Sala
-            </button>
+        {/* Right Full Club & Crest Designer Column */}
+        <div className="lg:col-span-8 p-6 sm:p-8 space-y-5">
+          <div>
+            <h2 className="text-xl font-extrabold text-slate-900">
+              Criar Seu Time & Personalizar Escudo
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Defina os nomes e monte um escudo exclusivo antes de entrar no leilão.
+            </p>
           </div>
 
           {error && (
@@ -159,8 +185,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+          {/* Club Identity Inputs */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+            <div className="sm:col-span-4">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Nome do Técnico
               </label>
@@ -169,24 +196,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 maxLength={24}
                 value={managerName}
                 onChange={(e) => setManagerName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Conta Google Conectada
-              </label>
-              <input
-                type="text"
-                readOnly
-                value={initialProfile?.email || 'Autenticado via Google'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono text-slate-600"
-              />
-            </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-4">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Nome Completo do Clube
               </label>
@@ -195,10 +209,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 maxLength={32}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-            <div className="sm:col-span-2">
+
+            <div className="sm:col-span-3">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Nome na Tabela
               </label>
@@ -207,10 +222,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 maxLength={14}
                 value={shortName}
                 onChange={(e) => setShortName(e.target.value.toUpperCase())}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-            <div>
+
+            <div className="sm:col-span-1">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Sigla
               </label>
@@ -219,49 +235,28 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 maxLength={3}
                 value={sigla}
                 onChange={(e) => setSigla(e.target.value.toUpperCase())}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm font-mono font-bold uppercase text-center focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
           </div>
 
-          <div>
-            <p className="text-xs font-semibold text-slate-600 mb-2">Cor Principal do Clube</p>
-            <div className="flex flex-wrap gap-2">
-              {['#059669', '#DC2626', '#1D4ED8', '#0F172A', '#D97706', '#7C3AED', '#0D9488'].map(
-                (hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => setPrimaryColor(hex)}
-                    className={`w-8 h-8 rounded-lg border transition-transform ${
-                      primaryColor === hex
-                        ? 'ring-2 ring-emerald-500 scale-110 border-slate-900'
-                        : 'border-slate-300'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                    aria-label={`Selecionar cor ${hex}`}
-                  />
-                )
-              )}
-            </div>
+          {/* Full Crest Customization Studio */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80">
+            <CrestDesigner crest={crest} onChange={setCrest} compact />
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+          <div className="pt-1">
             <button
               type="button"
-              onClick={() => handleStart(true)}
-              className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-sm font-extrabold transition-colors whitespace-nowrap"
+              onClick={handleStart}
+              className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-sm font-extrabold transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-4 h-4" />
-              Criar Time & Ir para o Leilão
+              Criar Time & Entrar no Leilão Obrigatório
             </button>
-            <button
-              type="button"
-              onClick={() => handleStart(false)}
-              className="py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors whitespace-nowrap"
-            >
-              Entrar Direto na Temporada
-            </button>
+            <p className="text-[11px] text-slate-500 text-center mt-2">
+              Todo clube passa primeiro pelo leilão de jogadores antes de liberar o painel e as partidas.
+            </p>
           </div>
         </div>
       </div>

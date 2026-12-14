@@ -1,4 +1,4 @@
-import { FORMATIONS, PLAY_STYLES } from '../data/realPlayers';
+import { FORMATIONS, PLAY_STYLES, canPlayerPlaySlot } from '../data/realPlayers';
 import {
   AttackFocus,
   Club,
@@ -13,6 +13,11 @@ import {
   PressureLevel,
   TeamTactics,
 } from '../types/game';
+import {
+  evaluateSquadChemistry,
+  evaluateTacticalMatchup,
+  getPlayerPersonality,
+} from './tacticsCoach';
 
 export type MatchPhase =
   | 'KICKOFF'
@@ -24,6 +29,7 @@ export type MatchPhase =
   | 'SET_PIECE_CORNER'
   | 'SET_PIECE_THROWIN'
   | 'PENALTY_KICK'
+  | 'OFFSIDE'
   | 'GOAL_SCORED'
   | 'FULLTIME'
   | 'PENALTY_SHOOTOUT';
@@ -46,6 +52,7 @@ export interface LiveTeamStats {
   passesCompleted: number;
   passesAttempted: number;
   foulsCommitted: number;
+  offsides: number;
   corners: number;
   yellowCards: number;
   redCards: number;
@@ -55,7 +62,7 @@ export interface LiveTeamStats {
 export interface LiveTeamState {
   club: Club;
   tactics: TeamTactics;
-  onPitchIds: (string | null)[]; // 11 slots; null = ejected/empty
+  onPitchIds: (string | null)[]; // 5 or 11 slots; null = ejected/empty
   benchIds: string[];
   subsUsed: number;
   liveEnergy: Record<string, number>;
@@ -100,6 +107,10 @@ export interface TacticalMatchState {
   targetBallX: number;
   targetBallY: number;
   ballArcHeight: number;
+  offsideLineHomeX?: number;
+  offsideLineAwayX?: number;
+  lastGoalSide?: 'HOME' | 'AWAY' | null;
+  woodworkHitAt?: { x: number; y: number; side: 'LEFT' | 'RIGHT' } | null;
   homeGoals: number;
   awayGoals: number;
   home: LiveTeamState;
@@ -235,6 +246,76 @@ export const FORMATION_PROFILES: Record<FormationId, FormationProfile> = {
     lateMidRunBonus: 0.16,
     counterLaunchBonus: 0.06,
     staminaMult: 1.03,
+  },
+  '2-1-1 (4+1)': {
+    label: '2-1-1 (4+1)',
+    summary: 'Dois defensores fixos, 1 armador central e 1 pivô/atacante; equilíbrio ideal para quadra/campo reduzido.',
+    midfieldCtrl: 0.08,
+    centralShield: 0.1,
+    wingTransition: 0.08,
+    positionalAttack: 0.08,
+    boxAerialDef: 0.08,
+    flankVulnerability: 0.0,
+    twinStrikerSynergy: 0.0,
+    lateMidRunBonus: 0.12,
+    counterLaunchBonus: 0.08,
+    staminaMult: 1.02,
+  },
+  '1-2-1 (4+1)': {
+    label: '1-2-1 (4+1)',
+    summary: 'Losango clássico com 1 zagueiro, 2 alas abertos e 1 atacante; amplitude e triangulações rápidas pelos lados.',
+    midfieldCtrl: 0.11,
+    centralShield: 0.02,
+    wingTransition: 0.16,
+    positionalAttack: 0.11,
+    boxAerialDef: 0.0,
+    flankVulnerability: 0.06,
+    twinStrikerSynergy: 0.0,
+    lateMidRunBonus: 0.1,
+    counterLaunchBonus: 0.09,
+    staminaMult: 1.06,
+  },
+  '2-2 (4+1)': {
+    label: '2-2 (4+1)',
+    summary: 'Quadrado compacto com 2 defensores e dupla de ataque; forte presença na área e pressão direta na saída.',
+    midfieldCtrl: -0.02,
+    centralShield: 0.08,
+    wingTransition: 0.06,
+    positionalAttack: 0.1,
+    boxAerialDef: 0.1,
+    flankVulnerability: 0.02,
+    twinStrikerSynergy: 0.16,
+    lateMidRunBonus: 0.04,
+    counterLaunchBonus: 0.11,
+    staminaMult: 1.04,
+  },
+  '1-1-2 (4+1)': {
+    label: '1-1-2 (4+1)',
+    summary: 'Proposta agressiva com apenas 1 fixo, 1 meia de ligação e 2 atacantes agudos buscando o gol a todo momento.',
+    midfieldCtrl: 0.04,
+    centralShield: -0.08,
+    wingTransition: 0.11,
+    positionalAttack: 0.16,
+    boxAerialDef: -0.06,
+    flankVulnerability: 0.14,
+    twinStrikerSynergy: 0.16,
+    lateMidRunBonus: 0.12,
+    counterLaunchBonus: 0.1,
+    staminaMult: 1.09,
+  },
+  '3-1 (4+1)': {
+    label: '3-1 (4+1)',
+    summary: 'Linha de 3 protegendo o goleiro e 1 atacante isolado na frente para segurar resultado e sair no contra-ataque.',
+    midfieldCtrl: -0.04,
+    centralShield: 0.18,
+    wingTransition: 0.03,
+    positionalAttack: -0.05,
+    boxAerialDef: 0.18,
+    flankVulnerability: -0.14,
+    twinStrikerSynergy: 0.0,
+    lateMidRunBonus: 0.02,
+    counterLaunchBonus: 0.15,
+    staminaMult: 0.94,
   },
 };
 
@@ -774,13 +855,69 @@ export function describeTeamTactics(tactics: TeamTactics): {
 }
 
 export function createInitialTeamState(club: Club): LiveTeamState {
-  const onPitchIds: (string | null)[] = Array.from({ length: 11 }, (_, idx) => {
-    const id = club.starterIds[idx];
-    if (id && club.players.some((p) => p.id === id)) return id;
-    return club.players[idx]?.id ?? null;
-  });
+  const used = new Set<string>();
+  const slotCount =
+    FORMATIONS[club.tactics.formation]?.length ??
+    (club.starterIds.length === 5 ? 5 : 11);
+  const onPitchIds: (string | null)[] = new Array(slotCount).fill(null);
 
-  const used = new Set(onPitchIds.filter((id): id is string => Boolean(id)));
+  // Fill valid unique starterIds first
+  for (let idx = 0; idx < slotCount; idx++) {
+    const id = club.starterIds[idx];
+    if (id && !used.has(id) && club.players.some((p) => p.id === id)) {
+      onPitchIds[idx] = id;
+      used.add(id);
+    }
+  }
+
+  // Ensure slot 0 is a GOL if any GOL exists in the club
+  const slot0Player = onPitchIds[0]
+    ? club.players.find((p) => p.id === onPitchIds[0])
+    : undefined;
+  if (!slot0Player || slot0Player.position !== 'GOL') {
+    const bestGk = club.players
+      .filter((p) => p.position === 'GOL')
+      .sort((a, b) => b.ovr - a.ovr)[0];
+    if (bestGk) {
+      const prevSlotIdx = onPitchIds.indexOf(bestGk.id);
+      if (prevSlotIdx > 0) {
+        onPitchIds[prevSlotIdx] = onPitchIds[0];
+      }
+      if (onPitchIds[0] && onPitchIds[0] !== bestGk.id && prevSlotIdx <= 0) {
+        used.delete(onPitchIds[0]!);
+      }
+      onPitchIds[0] = bestGk.id;
+      used.add(bestGk.id);
+    }
+  }
+
+  // Never leave a reserve GOL in an outfield slot (1..10) if an unused outfielder exists
+  const unusedOutfielders = club.players
+    .filter((p) => p.position !== 'GOL' && !used.has(p.id))
+    .sort((a, b) => b.ovr - a.ovr);
+
+  for (let idx = 1; idx < slotCount; idx++) {
+    const curId = onPitchIds[idx];
+    const curPlayer = curId ? club.players.find((p) => p.id === curId) : undefined;
+    if (!curPlayer || (curPlayer.position === 'GOL' && unusedOutfielders.length > 0)) {
+      const replacement = unusedOutfielders.shift() || club.players.find((p) => !used.has(p.id));
+      if (replacement) {
+        if (curId) used.delete(curId);
+        onPitchIds[idx] = replacement.id;
+        used.add(replacement.id);
+      }
+    }
+  }
+
+  // Also ensure slot 0 is filled if still null
+  if (!onPitchIds[0]) {
+    const fallback0 = club.players.find((p) => !used.has(p.id));
+    if (fallback0) {
+      onPitchIds[0] = fallback0.id;
+      used.add(fallback0.id);
+    }
+  }
+
   const benchIds = club.benchIds.filter((id) => !used.has(id));
   const liveEnergy: Record<string, number> = {};
   club.players.forEach((p) => {
@@ -808,6 +945,7 @@ export function createInitialTeamState(club: Club): LiveTeamState {
       passesCompleted: 0,
       passesAttempted: 0,
       foulsCommitted: 0,
+      offsides: 0,
       corners: 0,
       yellowCards: 0,
       redCards: 0,
@@ -824,7 +962,11 @@ export function createInitialMatchState(
   const home = createInitialTeamState(homeClub);
   const away = createInitialTeamState(awayClub);
 
-  const kickoffCarrier = home.onPitchIds[9] || home.onPitchIds[6] || home.onPitchIds[0];
+  const kickoffCarrier =
+    home.onPitchIds[home.onPitchIds.length - 1] ||
+    home.onPitchIds[Math.floor(home.onPitchIds.length / 2)] ||
+    home.onPitchIds[1] ||
+    home.onPitchIds[0];
 
   const initial: TacticalMatchState = {
     minuteFloat: 0,
@@ -839,7 +981,7 @@ export function createInitialMatchState(
     motionKind: 'KICKOFF',
     motionFromX: 500,
     motionFromY: 300,
-    motionDurationSec: 0.45,
+    motionDurationSec: 0.95,
     duelDefenderId: null,
     dribbleChainCount: 0,
     postDribbleBoost: false,
@@ -849,6 +991,10 @@ export function createInitialMatchState(
     targetBallX: 500,
     targetBallY: 300,
     ballArcHeight: 0,
+    offsideLineHomeX: 255,
+    offsideLineAwayX: 745,
+    lastGoalSide: null,
+    woodworkHitAt: null,
     homeGoals: 0,
     awayGoals: 0,
     home,
@@ -1042,19 +1188,21 @@ function getSlotCoordinates(
   triangleReturnId: string | null,
   throwInSideY: 'TOP' | 'BOTTOM',
   duelDefenderId: string | null,
-  motionKind: MotionKind
+  motionKind: MotionKind,
+  playerLivePos?: Record<string, { x: number; y: number }>
 ): { x: number; y: number } {
   const formationId = team.tactics.formation;
   const slots = FORMATIONS[formationId];
   const slot = slots[slotIndex] || slots[0];
   const role = slot.label;
-  const isGk = slotIndex === 0 || player.position === 'GOL';
+  const isGk = slotIndex === 0;
 
   const styleP = getPlayStyleProfile(team.tactics.playStyle);
   const mentP = getMentalityProfile(team.tactics.mentality);
   const pressP = getPressureProfile(team.tactics.pressure);
   const lineP = getDefensiveLineProfile(team.tactics.defensiveLine);
   const focus = team.tactics.attackFocus || 'BALANCED';
+  const oppPlan = team.tactics.opponentPlan;
 
   if (isGk) {
     const gkX = isHome ? 46 : 954;
@@ -1070,15 +1218,22 @@ function getSlotCoordinates(
 
   // Closest challenging or intercepting defender steps physically onto the ball/clash
   if (!hasBall && duelDefenderId === player.id) {
+    const defPers = getPlayerPersonality(player);
     if (motionKind === 'TACKLE_CLASH' || motionKind === 'INTERCEPT_CUT') {
       return {
         x: Math.max(45, Math.min(955, ballX + (isHome ? -10 : 10))),
         y: Math.max(38, Math.min(562, ballY)),
       };
     }
+    const xerifeTighten = defPers.id === 'XERIFE' ? -7 : 0;
     const approachGap = Math.max(
-      18,
-      Math.min(64, pressP.approachGap - (team.tactics.playStyle === 'PRESSAO_ALTA' ? 8 : 0))
+      16,
+      Math.min(
+        64,
+        pressP.approachGap -
+          (team.tactics.playStyle === 'PRESSAO_ALTA' ? 8 : 0) +
+          xerifeTighten
+      )
     );
     return {
       x: Math.max(45, Math.min(955, ballX + (isHome ? -approachGap : approachGap))),
@@ -1108,9 +1263,11 @@ function getSlotCoordinates(
       : 0;
 
   const ballPull = (ballX - 500) * 0.32;
+  const offsideLinePush = !hasBall && oppPlan?.offsideTrap ? 14 : 0;
   baseX +=
     dir *
       (lineP.lineShift +
+        offsideLinePush +
         mentP.shift +
         possessionShift +
         pressureShift +
@@ -1215,7 +1372,9 @@ function getSlotCoordinates(
     const isTwinStriker =
       formationId === '4-4-2 Clássico' ||
       formationId === '3-5-2' ||
-      formationId === '5-3-2';
+      formationId === '5-3-2' ||
+      formationId === '2-2 (4+1)' ||
+      formationId === '1-1-2 (4+1)';
     const twinOffset = isTwinStriker ? (isLeftSlot ? -56 : isRightSlot ? 56 : 0) : 0;
     baseY = Math.max(
       195,
@@ -1269,6 +1428,39 @@ function getSlotCoordinates(
     baseY = baseY * 0.8 + 300 * 0.2;
   }
 
+  // Defending opponent plan: channel lock & persistent man-marking shadow
+  const isOpenPlayPhase =
+    phase !== 'SET_PIECE_CORNER' &&
+    phase !== 'SET_PIECE_THROWIN' &&
+    phase !== 'PENALTY_KICK' &&
+    phase !== 'GOAL_SCORED' &&
+    phase !== 'KICKOFF' &&
+    phase !== 'OFFSIDE';
+
+  if (!hasBall && isOpenPlayPhase && oppPlan) {
+    if (oppPlan.lockChannel === 'LEFT') {
+      baseY += isHome ? -22 : 22;
+    } else if (oppPlan.lockChannel === 'RIGHT') {
+      baseY += isHome ? 22 : -22;
+    } else if (oppPlan.lockChannel === 'CENTER') {
+      baseY = baseY * 0.78 + 300 * 0.22;
+    }
+
+    const markRule = oppPlan.manMarks?.find((m) => m.markerPlayerId === player.id);
+    const targetLive = markRule ? playerLivePos?.[markRule.targetPlayerId] : undefined;
+    if (markRule && targetLive) {
+      const shadowX = targetLive.x + (isHome ? -18 : 18);
+      const shadowY = targetLive.y + ((slotIndex % 2 === 0 ? -1 : 1) * 7);
+      const blend = markRule.intensity === 'HARD_TACKLE' ? 0.8 : 0.68;
+      baseX = baseX * (1 - blend) + shadowX * blend;
+      baseY = baseY * (1 - blend) + shadowY * blend;
+      if (role === 'ZAG') {
+        const capX = lineP.maxZagOffBall + styleP.zagPushBonus + (oppPlan.offsideTrap ? 18 : 12);
+        baseX = isHome ? Math.min(capX, baseX) : Math.max(1000 - capX, baseX);
+      }
+    }
+  }
+
   // Organic living movement without grid stiffness
   const driftPhase = minuteFloat * 1.15 + slotIndex * 2.17 + (isHome ? 0 : 1.3);
   baseX += Math.sin(driftPhase) * 10;
@@ -1311,11 +1503,59 @@ function getSlotCoordinates(
       baseY = 240 + (slotIndex % 4) * 40;
     }
   } else if (phase === 'PENALTY_KICK') {
-    const penBoxX = ballX > 500 ? 780 : 220;
-    baseX = penBoxX + (isHome ? -30 : 30);
-    baseY = 210 + (slotIndex % 5) * 45;
+    const penBoxEdgeX = ballX > 500 ? 775 : 225;
+    baseX = penBoxEdgeX + (isHome ? -22 : 22);
+    baseY = 190 + (slotIndex % 5) * 55;
+  } else if (phase === 'OFFSIDE') {
+    // Attacking team drops back onside; defending team shifts into build-up spacing around the free-kick
+    if (!hasBall) {
+      baseX = isHome ? Math.min(ballX - 18, baseX) : Math.max(ballX + 18, baseX);
+    } else {
+      baseX = isHome ? Math.min(ballX + 60, baseX) : Math.max(ballX - 60, baseX);
+    }
+    baseX = Math.max(85, Math.min(915, baseX));
+  } else if (phase === 'GOAL_SCORED') {
+    const scoringSideIsRightGoal = ballX > 500;
+    const isScoringTeam =
+      (scoringSideIsRightGoal && isHome) || (!scoringSideIsRightGoal && !isHome);
+    if (isScoringTeam) {
+      // Scoring team's forward/mids gather near attacking third to celebrate
+      if (role === 'ATA' || role === 'PE' || role === 'PD' || role === 'MEI') {
+        const celX = scoringSideIsRightGoal ? 852 : 148;
+        const celY = 278 + ((slotIndex % 4) - 1.5) * 24;
+        baseX = celX + Math.sin(slotIndex * 1.9) * 20;
+        baseY = celY;
+      } else {
+        baseX = isHome ? Math.min(485, baseX) : Math.max(515, baseX);
+      }
+    } else {
+      // Conceding team immediately returns to their own half ("cada um pro seu canto")
+      baseX = isHome ? Math.min(462, baseX) : Math.max(538, baseX);
+      const distCenter = Math.hypot(baseX - 500, baseY - 300);
+      if (distCenter < 84) {
+        baseX = isHome ? 412 : 588;
+      }
+    }
   } else if (phase === 'KICKOFF') {
-    baseX = isHome ? Math.min(482, baseX) : Math.max(518, baseX);
+    // Strict own-half kickoff formation
+    baseX = isHome ? Math.min(468, baseX) : Math.max(532, baseX);
+    // One supporting attacker/midfielder stands near the center circle ready for the kickoff tap
+    const teamCount = team.onPitchIds.filter(Boolean).length;
+    if (hasBall && slotIndex === Math.max(1, teamCount - 2)) {
+      baseX = isHome ? 472 : 528;
+      baseY = 336;
+    } else if (!hasBall) {
+      // Defending team must stay completely outside the center circle (r >= 84)
+      const dx = baseX - 500;
+      const dy = baseY - 300;
+      const distCenter = Math.hypot(dx, dy);
+      if (distCenter < 86) {
+        const pushOut = 88 / Math.max(1, distCenter);
+        baseX = 500 + (dx === 0 ? (isHome ? -88 : 88) : dx * pushOut);
+        baseY = 300 + dy * pushOut;
+        baseX = isHome ? Math.min(465, baseX) : Math.max(535, baseX);
+      }
+    }
   }
 
   return {
@@ -1326,6 +1566,71 @@ function getSlotCoordinates(
 
 function atkHalf(isHome: boolean, ballX: number): number {
   return isHome ? ballX / 10 : (1000 - ballX) / 10;
+}
+
+function isInsideDefendingPenaltyBox(isHomeAtk: boolean, x: number, y: number): boolean {
+  const inBoxY = y >= 166 && y <= 434;
+  if (!inBoxY) return false;
+  return isHomeAtk ? x >= 822 : x <= 178;
+}
+
+function getPenaltySpot(isHomeAtk: boolean): { x: number; y: number } {
+  return { x: isHomeAtk ? 864 : 136, y: 300 };
+}
+
+function checkOffsideOnPass(
+  state: TacticalMatchState,
+  defPlayers: Player[],
+  passer: Player,
+  receiver: Player,
+  fromX: number,
+  aimX: number,
+  isHomeAtk: boolean,
+  defTeam: LiveTeamState
+): { offside: boolean; deepestDef: Player; spotX: number } {
+  const outfieldDefs = defPlayers.filter((p) => p.position !== 'GOL');
+  const pool = outfieldDefs.length > 0 ? outfieldDefs : defPlayers;
+
+  let deepestDef = pool[0];
+  let deepestDefX = isHomeAtk ? -Infinity : Infinity;
+  for (const d of pool) {
+    const dPos = getLiveCoord(state, d.id, isHomeAtk ? 760 : 240, 300);
+    if (isHomeAtk ? dPos.x > deepestDefX : dPos.x < deepestDefX) {
+      deepestDefX = dPos.x;
+      deepestDef = d;
+    }
+  }
+
+  // Must be forward pass into opponent's half (past midfield line 500) and not from ZAG/GOL
+  const inOppHalf = isHomeAtk ? aimX > 515 : aimX < 485;
+  const isForwardPass = isHomeAtk ? aimX > fromX + 16 : aimX < fromX - 16;
+  if (!inOppHalf || !isForwardPass || receiver.position === 'ZAG' || receiver.position === 'GOL') {
+    return { offside: false, deepestDef, spotX: aimX };
+  }
+
+  const rPos = getLiveCoord(state, receiver.id, aimX, 300);
+  const clearlyPastLine = isHomeAtk ? rPos.x > deepestDefX + 4 : rPos.x < deepestDefX - 4;
+  const nearLastLine = isHomeAtk
+    ? aimX >= Math.max(620, deepestDefX - 18) && rPos.x > fromX
+    : aimX <= Math.min(380, deepestDefX + 18) && rPos.x < fromX;
+
+  const baseTrapChance =
+    defTeam.tactics.defensiveLine === 'ADIANTADA'
+      ? 0.085
+      : defTeam.tactics.defensiveLine === 'EQUILIBRADA'
+      ? 0.032
+      : 0.012;
+  const trapChance = baseTrapChance + (defTeam.tactics.opponentPlan?.offsideTrap ? 0.07 : 0);
+
+  const offside =
+    (clearlyPastLine && Math.random() < 0.72) ||
+    (nearLastLine && Math.random() < trapChance);
+
+  return {
+    offside,
+    deepestDef,
+    spotX: Math.max(95, Math.min(905, isHomeAtk ? Math.max(rPos.x, aimX) : Math.min(rPos.x, aimX))),
+  };
 }
 
 export function computeTargetPositions(
@@ -1345,6 +1650,30 @@ export function computeTargetPositions(
       if (!player) return null;
 
       if (state.carrierId === pid) {
+        // On GOAL_SCORED, keep scorer celebrating near box instead of snapping inside goal net
+        if (state.phase === 'GOAL_SCORED') {
+          const celX = isHome ? 882 : 118;
+          const celY = Math.max(190, Math.min(410, state.targetBallY + (idx % 2 === 0 ? -18 : 18)));
+          return { x: celX, y: celY, player, slotIdx: idx };
+        }
+        // On OFFSIDE, taker visibly jogs straight to the ball spot to pick up and set it
+        if (state.phase === 'OFFSIDE') {
+          return {
+            x: Math.max(48, Math.min(952, state.targetBallX + (isHome ? -10 : 10))),
+            y: Math.max(42, Math.min(558, state.targetBallY)),
+            player,
+            slotIdx: idx,
+          };
+        }
+        // On KICKOFF, taker stands right at the center spot (500, 300)
+        if (state.phase === 'KICKOFF') {
+          return {
+            x: 500 + (isHome ? -14 : 14),
+            y: 300,
+            player,
+            slotIdx: idx,
+          };
+        }
         const ctrlOffset = state.controlSettleTicks > 0 ? 6 : 12;
         return {
           x: Math.max(40, Math.min(960, state.targetBallX + (isHome ? -ctrlOffset : ctrlOffset))),
@@ -1367,7 +1696,8 @@ export function computeTargetPositions(
         state.triangleReturnId,
         state.throwInSideY,
         state.duelDefenderId,
-        state.motionKind
+        state.motionKind,
+        state.playerLivePos
       );
       return { ...coords, player, slotIdx: idx };
     });
@@ -1392,6 +1722,13 @@ export function performTacticalSubstitution(
   const outPlayer = team.club.players.find((p) => p.id === outId);
   const inPlayer = team.club.players.find((p) => p.id === inPlayerId);
   if (!outPlayer || !inPlayer) return { team, event: null };
+  if (outIndex > 0 && inPlayer.position === 'GOL') return { team, event: null };
+
+  const slots = FORMATIONS[team.tactics.formation];
+  const slot = slots?.[outIndex];
+  if (slot && !canPlayerPlaySlot(inPlayer, slot, outIndex)) {
+    return { team, event: null };
+  }
 
   const nextPitch = [...team.onPitchIds];
   nextPitch[outIndex] = inPlayerId;
@@ -1429,14 +1766,17 @@ function evaluateAiManager(
   const diff = ownGoals - oppGoals;
   let decision: string | undefined;
 
+  const isSmallSided = next.onPitchIds.length === 5;
+
   if (diff < 0 && minute >= 58 && next.tactics.mentality !== 'ULTRAOFENSIVO') {
     next.tactics.mentality = minute >= 76 ? 'ULTRAOFENSIVO' : 'OFENSIVO';
     next.tactics.pressure = 'ALTA';
     next.tactics.defensiveLine = 'ADIANTADA';
     next.tactics.playStyle = minute >= 76 ? 'TUDO_OU_NADA' : 'PRESSAO_ALTA';
     next.tactics.passingStyle = minute >= 76 ? 'LONGO' : 'MISTO';
-    if (minute >= 76 && next.tactics.formation !== '4-3-3 Ofensivo') {
-      next.tactics.formation = '4-3-3 Ofensivo';
+    const atkForm: FormationId = isSmallSided ? '1-1-2 (4+1)' : '4-3-3 Ofensivo';
+    if (minute >= 76 && next.tactics.formation !== atkForm) {
+      next.tactics.formation = atkForm;
     }
     decision = `Adversário adiantou tudo (${next.tactics.formation} · ${next.tactics.mentality}) buscando o empate!`;
   } else if (diff > 0 && minute >= 66 && (!isHome || diff === 1)) {
@@ -1447,8 +1787,9 @@ function evaluateAiManager(
       next.tactics.passingStyle = 'CURTO';
       next.tactics.playStyle = minute >= 78 ? 'LINHA_BAIXA' : 'CONTRA_ATAQUE_RAPIDO';
       next.tactics.attackFocus = 'COUNTER';
-      if (minute >= 78 && next.tactics.formation !== '5-3-2') {
-        next.tactics.formation = '5-3-2';
+      const defForm: FormationId = isSmallSided ? '3-1 (4+1)' : '5-3-2';
+      if (minute >= 78 && next.tactics.formation !== defForm) {
+        next.tactics.formation = defForm;
       }
       decision = `Adversário fechou a casinha (${next.tactics.formation} · ${next.tactics.mentality}) para segurar o resultado!`;
     }
@@ -1475,10 +1816,13 @@ function evaluateAiManager(
     });
 
     if (subSlotIdx !== -1) {
+      const targetSlot = FORMATIONS[next.tactics.formation]?.[subSlotIdx];
       const benchPlayers = next.benchIds
         .map((id) => next.club.players.find((p) => p.id === id))
         .filter((p): p is Player => Boolean(p))
-        .filter((p) => p.position !== 'GOL')
+        .filter((p) =>
+          targetSlot ? canPlayerPlaySlot(p, targetSlot, subSlotIdx) : p.position !== 'GOL'
+        )
         .sort((a, b) => b.ovr - a.ovr);
       const pick = benchPlayers[0];
       if (pick) {
@@ -1548,10 +1892,20 @@ export function stepTacticalMatchTick(
     const missingPlayers = team.onPitchIds.filter((id) => id === null).length;
     const redCardDrain = 1 + missingPlayers * 0.14;
 
+    const oppPlan = team.tactics.opponentPlan;
+    const tackleDrain =
+      oppPlan?.tackleIntensity === 'HARD'
+        ? 1.07
+        : oppPlan?.tackleIntensity === 'CAUTIOUS'
+        ? 0.94
+        : 1.0;
+
     team.onPitchIds.forEach((pid, idx) => {
       if (!pid || idx === 0) return;
       const player = team.club.players.find((p) => p.id === pid);
       if (!player) return;
+      const isManMarker = oppPlan?.manMarks?.some((m) => m.markerPlayerId === pid);
+      const markerDrain = isManMarker ? 1.09 : 1.0;
       const fisResistance = 0.65 + (100 - player.stats.fis) * 0.008;
       const drop =
         0.35 *
@@ -1560,6 +1914,8 @@ export function stepTacticalMatchTick(
         formDrain *
         pressureDrain *
         mentDrain *
+        tackleDrain *
+        markerDrain *
         redCardDrain *
         fisResistance;
       team.liveEnergy[pid] = Math.max(20, (team.liveEnergy[pid] ?? 95) - drop);
@@ -1660,6 +2016,9 @@ export function stepTacticalMatchTick(
   let homeGoals = prev.homeGoals;
   let awayGoals = prev.awayGoals;
   let lastActionLabel = prev.lastActionLabel;
+  let lastGoalSide: 'HOME' | 'AWAY' | null =
+    prev.phase === 'GOAL_SCORED' ? prev.lastGoalSide ?? null : null;
+  let woodworkHitAt: TacticalMatchState['woodworkHitAt'] = null;
 
   const atkZone = isHomeAtk ? fromX / 10 : (1000 - fromX) / 10;
   const atkStyle = PLAY_STYLES.find((s) => s.id === atkTeam.tactics.playStyle);
@@ -1676,10 +2035,56 @@ export function stepTacticalMatchTick(
   const atkPassP = getPassingProfile(atkTeam.tactics.passingStyle);
   const atkFocusP = getAttackFocusProfile(atkTeam.tactics.attackFocus);
 
-  // Closest defender physically near the ball right now (used for REAL duels/press)
+  const liveMatchup = evaluateTacticalMatchup(
+    atkTeam.tactics,
+    defTeam.tactics,
+    atkTeam.onPitchIds.length === 5 ? 5 : 11,
+    atkTeam.club,
+    defTeam.club
+  );
+  const atkChem = evaluateSquadChemistry(atkTeam.club);
+  const defChem = evaluateSquadChemistry(defTeam.club);
+
+  const defPlan = defTeam.tactics.opponentPlan;
+  const atkPlan = atkTeam.tactics.opponentPlan;
+  const carrierPlanRule =
+    carrier && defPlan?.manMarks
+      ? defPlan.manMarks.find(
+          (m) => m.targetPlayerId === carrier.id && defTeam.onPitchIds.includes(m.markerPlayerId)
+        )
+      : undefined;
+  const assignedMarkerPlayer = carrierPlanRule
+    ? defPlayers.find((p) => p.id === carrierPlanRule.markerPlayerId)
+    : undefined;
+  const assignedMarkerDist = assignedMarkerPlayer
+    ? Math.hypot(
+        getLiveCoord(prev, assignedMarkerPlayer.id, fromX, fromY).x - fromX,
+        getLiveCoord(prev, assignedMarkerPlayer.id, fromX, fromY).y - fromY
+      )
+    : Infinity;
+
+  // Closest defender physically near the ball right now (man-marker steps in whenever close enough!)
   const closestDefInfo = findClosestFieldPlayer(prev, defPlayers, fromX, fromY);
-  const closestDef = closestDefInfo.player;
+  const useAssignedMarker = Boolean(assignedMarkerPlayer && assignedMarkerDist < 235);
+  const closestDef = useAssignedMarker && assignedMarkerPlayer ? assignedMarkerPlayer : closestDefInfo.player;
+  const effectiveDefDist = useAssignedMarker ? Math.min(closestDefInfo.dist, assignedMarkerDist * 0.85) : closestDefInfo.dist;
   duelDefenderId = closestDef.id;
+
+  const isManMarked = Boolean(carrierPlanRule);
+  const isTargetedHard = Boolean(
+    carrier &&
+      (carrierPlanRule?.intensity === 'HARD_TACKLE' ||
+        defPlan?.hardTacklePlayerIds?.includes(carrier.id))
+  );
+  const defTackleMode = defPlan?.tackleIntensity || 'NORMAL';
+  const defChannelLock = defPlan?.lockChannel || 'NONE';
+  const isAtkLeftChannel = isHomeAtk ? fromY < 215 : fromY > 385;
+  const isAtkRightChannel = isHomeAtk ? fromY > 385 : fromY < 215;
+  const isAtkCenterChannel = fromY >= 200 && fromY <= 400;
+  const inLockedChannel =
+    (defChannelLock === 'LEFT' && isAtkLeftChannel) ||
+    (defChannelLock === 'RIGHT' && isAtkRightChannel) ||
+    (defChannelLock === 'CENTER' && isAtkCenterChannel);
 
   const pickTaker = (team: LiveTeamState, list: Player[]) => {
     const chosenId = team.tactics.setPieceTakerId;
@@ -1699,7 +2104,10 @@ export function stepTacticalMatchTick(
     possessionSide = prev.possessionSide === 'HOME' ? 'AWAY' : 'HOME';
     const restartTeam = possessionSide === 'HOME' ? home : away;
     const kickoffPlayer =
-      restartTeam.onPitchIds[9] || restartTeam.onPitchIds[6] || restartTeam.onPitchIds[0];
+      restartTeam.onPitchIds[restartTeam.onPitchIds.length - 1] ||
+      restartTeam.onPitchIds[Math.floor(restartTeam.onPitchIds.length / 2)] ||
+      restartTeam.onPitchIds[1] ||
+      restartTeam.onPitchIds[0];
     nextPhase = 'KICKOFF';
     nextCarrierId = kickoffPlayer;
     duelDefenderId = null;
@@ -1712,8 +2120,66 @@ export function stepTacticalMatchTick(
     targetBallY = 300;
     ballArcHeight = 0;
     motionKind = 'KICKOFF';
-    motionDurationSec = 1.25;
-    lastActionLabel = `Saída de bola · ${restartTeam.club.identity.shortName}`;
+    motionDurationSec = 1.45;
+    lastGoalSide = null;
+    lastActionLabel = `Times nos seus campos · Saída no meio para ${restartTeam.club.identity.shortName}`;
+  } else if (prev.phase === 'KICKOFF' && carrier) {
+    // Realistic center-circle kickoff tap to a supporting teammate in own half
+    const ownHalfTargets = atkPlayers.filter(
+      (p) => p.id !== carrier.id && p.position !== 'GOL'
+    );
+    const receiver = pickWeightedPlayer(
+      ownHalfTargets.length > 0 ? ownHalfTargets : atkPlayers.filter((p) => p.id !== carrier.id),
+      (p) => {
+        if (['MC', 'MEI', 'VOL'].includes(p.position)) return p.stats.pas * 2.2;
+        if (['LE', 'LD', 'ZAG'].includes(p.position)) return p.stats.pas * 1.1;
+        return p.stats.pas * 0.9;
+      }
+    );
+    const aim = aimPassAtReceiver(prev, receiver, 500, 300, isHomeAtk, -14, 0.95);
+    atkTeam.stats.passesAttempted += 1;
+    atkTeam.stats.passesCompleted += 1;
+    nextPhase = 'BUILD_UP';
+    nextCarrierId = receiver.id;
+    lastAssisterId = carrier.id;
+    triangleReturnId = carrier.position !== 'ZAG' ? carrier.id : null;
+    controlSettleTicks = 1;
+    duelDefenderId = null;
+    targetBallX = Math.max(95, Math.min(905, isHomeAtk ? Math.min(478, aim.x) : Math.max(522, aim.x)));
+    targetBallY = aim.y;
+    ballArcHeight = 2;
+    motionKind = 'PASS_FLIGHT';
+    motionDurationSec = Math.max(0.36, aim.durationSec);
+    lastActionLabel = `Saída de bola: ${carrier.shortName} toca para ${receiver.shortName} iniciar o jogo`;
+  } else if (prev.phase === 'OFFSIDE') {
+    const restartDef = atkTeam;
+    const starter =
+      restartDef.club.players.find((p) => p.id === prev.carrierId) ||
+      atkPlayers.find((p) => p.position === 'ZAG') ||
+      getGoalkeeper(restartDef);
+    const passTargets = atkPlayers.filter((p) => p.id !== starter.id && p.position !== 'GOL');
+    const receiver =
+      passTargets.length > 0
+        ? pickWeightedPlayer(passTargets, (p) =>
+            ['VOL', 'MC', 'LE', 'LD', 'MEI'].includes(p.position)
+              ? p.stats.pas * 2
+              : p.stats.pas
+          )
+        : starter;
+    const aim = aimPassAtReceiver(prev, receiver, fromX, fromY, isHomeAtk, 10, 0.95);
+    atkTeam.stats.passesAttempted += 1;
+    atkTeam.stats.passesCompleted += 1;
+    nextPhase = 'BUILD_UP';
+    nextCarrierId = receiver.id;
+    lastAssisterId = starter.id;
+    triangleReturnId = null;
+    controlSettleTicks = 1;
+    targetBallX = aim.x;
+    targetBallY = aim.y;
+    ballArcHeight = 6;
+    motionKind = 'PASS_FLIGHT';
+    motionDurationSec = aim.durationSec;
+    lastActionLabel = `${starter.shortName} ajeita a bola e cobra o impedimento para ${receiver.shortName}`;
   } else if (prev.phase === 'PENALTY_KICK') {
     const taker = pickTaker(atkTeam, atkPlayers);
     const takerEnergy = atkTeam.liveEnergy[taker.id] ?? 80;
@@ -2145,17 +2611,31 @@ export function stepTacticalMatchTick(
       atkFormP.midfieldCtrl * 12;
 
     const defenderIsClose =
-      closestDefInfo.dist < (defTeam.tactics.pressure === 'ALTA' ? 120 : 92) ||
-      defTeam.tactics.playStyle === 'PRESSAO_ALTA';
+      effectiveDefDist < (defTeam.tactics.pressure === 'ALTA' ? 120 : 92) ||
+      defTeam.tactics.playStyle === 'PRESSAO_ALTA' ||
+      (isManMarked && effectiveDefDist < 145);
     const pressPressure =
       defPressP.pressMod +
       defStyleP.pressBonus +
       defLineP.compactPressMod +
+      (isManMarked ? 5.5 : 0) +
+      (isTargetedHard ? 4.5 : 0) +
+      (inLockedChannel ? 3.5 : 0) +
       (effStat(closestDef, 'def', defTeam.liveEnergy[closestDef.id] ?? 85, defTeam.club.morale) - ctrlSkill) * 0.24;
 
-    // Low turnover rate on normal first touches; pressed weak ball-handlers lose it more under Pressão Alta
+    // Low turnover rate on normal first touches; pressed weak ball-handlers lose it more under Pressão Alta & targeted marking
     const badTouchChance = defenderIsClose
-      ? Math.max(0.015, Math.min(0.15, 0.042 + pressPressure * 0.0045))
+      ? Math.max(
+          0.012,
+          Math.min(
+            0.22,
+            0.042 +
+              pressPressure * 0.0045 +
+              (isManMarked ? 0.025 : 0) +
+              (isTargetedHard ? 0.018 : 0) -
+              liveMatchup.possessionEdge * 0.12
+          )
+        )
       : 0;
 
     if (Math.random() < badTouchChance) {
@@ -2204,11 +2684,13 @@ export function stepTacticalMatchTick(
       lastActionLabel = `${carrier.shortName} aciona ${fwdTarget.shortName} no ataque e recompõe a defesa`;
     } else {
     const shooter = carrier;
+    const shooterPers = getPlayerPersonality(shooter);
 
     const shooterEnergy = atkTeam.liveEnergy[shooter.id] ?? 85;
     const shooterDri = effStat(shooter, 'dri', shooterEnergy, atkTeam.club.morale);
     const shooterVel = effStat(shooter, 'vel', shooterEnergy, atkTeam.club.morale);
     const blocker = closestDef;
+    const blockerPers = getPlayerPersonality(blocker);
     const blockerEnergy = defTeam.liveEnergy[blocker.id] ?? 85;
     const blockerDef = effStat(blocker, 'def', blockerEnergy, defTeam.club.morale);
     const blockerFis = effStat(blocker, 'fis', blockerEnergy, defTeam.club.morale);
@@ -2216,24 +2698,40 @@ export function stepTacticalMatchTick(
     const isWideBall = fromY < 168 || fromY > 432;
     const isWingerOrBack = ['PE', 'PD', 'LE', 'LD'].includes(shooter.position);
 
-    const boxDribbleAttemptChance =
-      (shooterDri >= 84 && prev.dribbleChainCount < 2
+    const maxBoxDribbles = shooterPers.id === 'DRIBLADOR' ? 3 : 2;
+    const baseBoxDriChance =
+      shooterDri >= 84 && prev.dribbleChainCount < maxBoxDribbles
         ? 0.38
         : shooterDri >= 76 && prev.dribbleChainCount === 0
         ? 0.16
-        : 0) * atkStyleP.dribbleAttemptMult;
+        : shooterPers.id === 'DRIBLADOR' && prev.dribbleChainCount < 2
+        ? 0.24
+        : 0;
+    const boxDribbleAttemptChance =
+      baseBoxDriChance *
+      atkStyleP.dribbleAttemptMult *
+      shooterPers.dribbleBias *
+      (isTargetedHard ? 0.78 : isManMarked ? 0.86 : 1) *
+      (inLockedChannel ? 0.84 : 1);
 
     if (Math.random() < boxDribbleAttemptChance) {
       const dir = isHomeAtk ? 1 : -1;
       const flankOpenBonus = isWideBall ? defFormP.flankVulnerability * 18 : 0;
+      const personalityDuelEdge =
+        (shooterPers.id === 'DRIBLADOR' ? 4 : 0) -
+        (blockerPers.id === 'XERIFE' ? 3.5 : 0) -
+        (isManMarked ? 3.2 : 0) -
+        (isTargetedHard ? 3.0 : 0) -
+        (inLockedChannel ? 2.5 : 0);
       const duelProb = Math.max(
-        0.38,
+        0.34,
         Math.min(
-          0.91,
+          0.92,
           0.56 +
             (shooterDri * 0.72 +
               shooterVel * 0.28 +
-              flankOpenBonus -
+              flankOpenBonus +
+              personalityDuelEdge -
               (blockerDef * 0.58 + blockerFis * 0.42)) *
               0.014
         )
@@ -2253,21 +2751,44 @@ export function stepTacticalMatchTick(
         dribbleChainCount = prev.dribbleChainCount + 1;
         postDribbleBoost = true;
         lastDecisionKind = 'CARRY';
-        lastActionLabel = `${shooter.shortName} entorta ${blocker.shortName} no drible e abre espaço!`;
+        lastActionLabel =
+          shooterPers.id === 'DRIBLADOR'
+            ? `${shooter.shortName} ginga no 1x1, entorta ${blocker.shortName} e abre o chute!`
+            : `${shooter.shortName} entorta ${blocker.shortName} no drible e abre espaço!`;
       } else {
+        const tackleMult =
+          (isTargetedHard ? 1.65 : 1) *
+          (defTackleMode === 'HARD' ? 1.32 : defTackleMode === 'CAUTIOUS' ? 0.62 : 1);
         const foulOnBeat =
           Math.random() <
           Math.max(
-            0.12,
-            0.26 +
-              (blockerFis > 79 ? 0.1 : 0) +
-              defPressP.foulMod * 3.2 +
-              defStyleP.foulRiskBonus * 2.5
+            0.1,
+            Math.min(
+              0.68,
+              (0.24 +
+                (blockerFis > 79 ? 0.08 : 0) +
+                defPressP.foulMod * 3.0 +
+                defStyleP.foulRiskBonus * 2.3) *
+                (0.72 + blockerPers.foulBias * 0.35) *
+                tackleMult
+            )
           );
         if (foulOnBeat) {
           defTeam.stats.foulsCommitted += 1;
-          const inBox = atkZone >= 82 && Math.random() < 0.6;
-          if (Math.random() < Math.max(0.2, 0.4 + defPressP.yellowMod + defStyleP.yellowBias)) {
+          const inBox = isInsideDefendingPenaltyBox(isHomeAtk, fromX, fromY);
+          const cardProb = Math.max(
+            0.16,
+            Math.min(
+              0.82,
+              0.38 +
+                (blockerFis >= 80 || blockerPers.id === 'XERIFE' ? 0.16 : 0) +
+                (isTargetedHard ? 0.14 : 0) +
+                (defTackleMode === 'HARD' ? 0.1 : defTackleMode === 'CAUTIOUS' ? -0.1 : 0) +
+                defPressP.yellowMod +
+                defStyleP.yellowBias
+            )
+          );
+          if (Math.random() < cardProb) {
             defTeam.yellowCards[blocker.id] = (defTeam.yellowCards[blocker.id] ?? 0) + 1;
             defTeam.stats.yellowCards += 1;
             newYellows.push({ clubId: defTeam.club.id, playerId: blocker.id });
@@ -2290,7 +2811,10 @@ export function stepTacticalMatchTick(
                 type: 'YELLOW',
                 teamId: defTeam.club.id,
                 playerName: blocker.shortName,
-                description: `Amarelo para ${blocker.shortName} por falta no drible de ${shooter.shortName}.`,
+                description:
+                  blockerPers.id === 'XERIFE'
+                    ? `Amarelo para o xerife ${blocker.shortName} por chegada dura no drible de ${shooter.shortName}.`
+                    : `Amarelo para ${blocker.shortName} por falta no drible de ${shooter.shortName}.`,
               });
             }
           }
@@ -2299,15 +2823,16 @@ export function stepTacticalMatchTick(
           dribbleChainCount = 0;
           postDribbleBoost = false;
           if (inBox) {
+            const spot = getPenaltySpot(isHomeAtk);
             nextPhase = 'PENALTY_KICK';
-            targetBallX = isHomeAtk ? 895 : 105;
-            targetBallY = 300;
+            targetBallX = spot.x;
+            targetBallY = spot.y;
             newEvents.unshift({
               minute,
               type: 'PENALTY',
               teamId: atkTeam.club.id,
               playerName: shooter.shortName,
-              description: `PÊNALTI! ${shooter.shortName} dribla na área e é derrubado por ${blocker.shortName}!`,
+              description: `PÊNALTI! ${shooter.shortName} dribla dentro da área e é derrubado por ${blocker.shortName}!`,
             });
             lastActionLabel = `Pênalti sofrido por ${shooter.shortName}!`;
           } else {
@@ -2371,25 +2896,86 @@ export function stepTacticalMatchTick(
         lastActionLabel = `${shooter.shortName} rola atrás para ${target.shortName} na entrada da área`;
       }
     } else {
-      const foulRisk = Math.max(
-        0.012,
-        0.032 +
-          (blockerFis > 80 ? 0.03 : 0) +
-          defPressP.foulMod +
-          defStyleP.foulRiskBonus +
-          (blockerEnergy < 55 ? 0.035 : 0)
+      const isClearGoalChance =
+        prev.postDribbleBoost ||
+        prev.phase === 'TRANSITION' ||
+        atkZone >= 82 ||
+        shooter.stats.fin >= 82;
+
+      const isAggressiveStrongDefender =
+        blockerPers.id === 'XERIFE' ||
+        blockerFis >= 80 ||
+        (blockerFis >= 76 &&
+          (defTeam.tactics.pressure === 'ALTA' ||
+            defTeam.tactics.playStyle === 'PRESSAO_ALTA' ||
+            blockerDef >= 82));
+
+      // Rare tactical foul to stop a clear goal chance ONLY by aggressive/strong defenders (or targeted hard-tackle orders)
+      const clearGoalTacticalFoulProb =
+        isClearGoalChance && (isAggressiveStrongDefender || isTargetedHard) && effectiveDefDist < 155
+          ? Math.min(
+              0.21,
+              (0.045 +
+                (blockerFis >= 85 ? 0.03 : 0.012) +
+                (defTeam.tactics.pressure === 'ALTA' ? 0.028 : 0) +
+                (defTeam.tactics.playStyle === 'PRESSAO_ALTA' ? 0.015 : 0) +
+                (isTargetedHard ? 0.05 : 0)) *
+                (blockerPers.id === 'XERIFE' ? 1.35 : 1.0) *
+                (defTackleMode === 'CAUTIOUS' ? 0.55 : defTackleMode === 'HARD' ? 1.25 : 1)
+            )
+          : 0;
+
+      const ordinaryFoulRisk = Math.max(
+        0.005,
+        (0.015 +
+          (blockerFis >= 81 ? 0.01 : 0) +
+          defPressP.foulMod * 0.55 +
+          defStyleP.foulRiskBonus * 0.55 +
+          (blockerEnergy < 50 ? 0.014 : 0)) *
+          blockerPers.foulBias *
+          (isTargetedHard ? 1.85 : 1) *
+          (defTackleMode === 'HARD' ? 1.35 : defTackleMode === 'CAUTIOUS' ? 0.6 : 1)
       );
 
-      if (Math.random() < foulRisk) {
-        defTeam.stats.foulsCommitted += 1;
-        const inBox = atkZone >= 82 && Math.random() < 0.55;
-        const cardRoll = Math.random();
-        const yellowChance = Math.max(
-          0.18,
-          0.36 + defPressP.yellowMod + defStyleP.yellowBias
-        );
+      const isTacticalDogsoFoul = Math.random() < clearGoalTacticalFoulProb;
+      const isOrdinaryFoul = !isTacticalDogsoFoul && Math.random() < ordinaryFoulRisk;
 
-        if (cardRoll < yellowChance) {
+      if (isTacticalDogsoFoul || isOrdinaryFoul) {
+        defTeam.stats.foulsCommitted += 1;
+        const inBox = isInsideDefendingPenaltyBox(isHomeAtk, fromX, fromY);
+        const cardRoll = Math.random();
+        const yellowChance = isTacticalDogsoFoul
+          ? 0.92
+          : Math.max(
+              0.12,
+              Math.min(
+                0.78,
+                0.32 +
+                  (isTargetedHard ? 0.14 : 0) +
+                  (defTackleMode === 'HARD' ? 0.1 : defTackleMode === 'CAUTIOUS' ? -0.1 : 0) +
+                  defPressP.yellowMod +
+                  defStyleP.yellowBias
+              )
+            );
+
+        // Straight red only rarely on desperate last-man tactical foul outside the box
+        const straightRed =
+          isTacticalDogsoFoul && !inBox && blockerFis >= 82 && Math.random() < 0.18;
+
+        if (straightRed) {
+          defTeam.redCards[blocker.id] = true;
+          defTeam.stats.redCards += 1;
+          newReds.push({ clubId: defTeam.club.id, playerId: blocker.id });
+          const idx = defTeam.onPitchIds.indexOf(blocker.id);
+          if (idx !== -1) defTeam.onPitchIds[idx] = null;
+          newEvents.unshift({
+            minute,
+            type: 'RED',
+            teamId: defTeam.club.id,
+            playerName: blocker.shortName,
+            description: `VERMELHO DIRETO! ${shooter.shortName} ia sair na cara do gol e ${blocker.shortName} comete falta tática por trás!`,
+          });
+        } else if (cardRoll < yellowChance) {
           defTeam.yellowCards[blocker.id] = (defTeam.yellowCards[blocker.id] ?? 0) + 1;
           defTeam.stats.yellowCards += 1;
           newYellows.push({ clubId: defTeam.club.id, playerId: blocker.id });
@@ -2404,7 +2990,7 @@ export function stepTacticalMatchTick(
               type: 'RED',
               teamId: defTeam.club.id,
               playerName: blocker.shortName,
-              description: `EXPULSO! 2º amarelo para ${blocker.shortName} (${defTeam.club.identity.sigla}) após falta em ${shooter.shortName}!`,
+              description: `EXPULSO! 2º amarelo para ${blocker.shortName} (${defTeam.club.identity.sigla}) após falta ${isTacticalDogsoFoul ? 'tática impedindo gol claro de ' : 'em '}${shooter.shortName}!`,
             });
           } else {
             newEvents.unshift({
@@ -2412,7 +2998,9 @@ export function stepTacticalMatchTick(
               type: 'YELLOW',
               teamId: defTeam.club.id,
               playerName: blocker.shortName,
-              description: `Cartão amarelo para ${blocker.shortName} por falta em ${shooter.shortName}.`,
+              description: isTacticalDogsoFoul
+                ? `Amarelo para ${blocker.shortName} por falta tática travando chance clara de gol de ${shooter.shortName}!`
+                : `Cartão amarelo para ${blocker.shortName} por falta em ${shooter.shortName}.`,
             });
           }
         } else {
@@ -2431,22 +3019,27 @@ export function stepTacticalMatchTick(
         postDribbleBoost = false;
 
         if (inBox) {
+          const spot = getPenaltySpot(isHomeAtk);
           nextPhase = 'PENALTY_KICK';
-          targetBallX = isHomeAtk ? 895 : 105;
-          targetBallY = 300;
+          targetBallX = spot.x;
+          targetBallY = spot.y;
           newEvents.unshift({
             minute,
             type: 'PENALTY',
             teamId: atkTeam.club.id,
             playerName: shooter.shortName,
-            description: `PÊNALTI para o ${atkTeam.club.identity.shortName}! ${shooter.shortName} sofreu a infração na área!`,
+            description: isTacticalDogsoFoul
+              ? `PÊNALTI! Ia sair gol claro de ${shooter.shortName}, mas ${blocker.shortName} faz a falta dentro da área!`
+              : `PÊNALTI para o ${atkTeam.club.identity.shortName}! ${shooter.shortName} sofreu a falta dentro da área!`,
           });
           lastActionLabel = `Pênalti marcado para ${atkTeam.club.identity.shortName}!`;
         } else {
           nextPhase = 'SET_PIECE_FREEKICK';
-          targetBallX = isHomeAtk ? 790 : 210;
-          targetBallY = 230 + Math.random() * 140;
-          lastActionLabel = `Falta perigosa para ${atkTeam.club.identity.shortName}`;
+          targetBallX = Math.max(95, Math.min(905, fromX));
+          targetBallY = Math.max(70, Math.min(530, fromY));
+          lastActionLabel = isTacticalDogsoFoul
+            ? `Falta tática! ${blocker.shortName} para chance clara de ${shooter.shortName}`
+            : `Falta perigosa para ${atkTeam.club.identity.shortName}`;
         }
       } else {
         const fin = effStat(shooter, 'fin', shooterEnergy, atkTeam.club.morale);
@@ -2467,18 +3060,30 @@ export function stepTacticalMatchTick(
         const centralShieldPenalty =
           !isWideBall && atkFocusP.id === 'CENTER' ? defFormP.centralShield * 20 : 0;
 
+        const shotInstructionEdge =
+          atkPlan?.shotInstruction === 'INSIDE_BOX'
+            ? 3.8
+            : atkPlan?.shotInstruction === 'LONG_SHOTS'
+            ? -1.4
+            : 0;
+        const markedShotPressure = (isManMarked ? 2.8 : 0) + (isTargetedHard ? 2.2 : 0) + (inLockedChannel ? 2.0 : 0);
+
         const shotQuality =
           fin * 0.72 +
           pow * 0.16 +
           shooterDri * 0.12 +
           postDribbleBonus +
+          shotInstructionEdge +
+          (shooterPers.finishingBias - 1) * 16 +
           ((atkStyle?.attackMod ?? 1) - 1) * 34 +
           atkStyleP.shotQualityBonus +
           atkMentP.shotBonus +
           atkFormP.positionalAttack * 18 +
           atkFormP.twinStrikerSynergy * 14 +
           atkFormP.lateMidRunBonus * 14 +
-          speedCounterMatchup -
+          speedCounterMatchup +
+          liveMatchup.attackEdge * 38 +
+          atkChem.attackBonus * 26 -
           centralShieldPenalty;
 
         const gkEnergy = defTeam.liveEnergy[defGk.id] ?? 90;
@@ -2486,11 +3091,15 @@ export function stepTacticalMatchTick(
           effStat(defGk, 'def', gkEnergy, defTeam.club.morale) * 0.54 +
           defGk.ovr * 0.3 +
           blockerDef * 0.16 +
+          markedShotPressure +
+          (blockerPers.tackleAggression - 1) * 9 +
           ((defStyle?.defenseMod ?? 1) - 1) * 28 +
           defStyleP.boxDefBonus * 26 +
           defMentP.boxDefBonus * 20 +
           defFormP.boxAerialDef * 16 +
-          defLineP.throughBallBlock * 14;
+          defLineP.throughBallBlock * 14 -
+          liveMatchup.defenseEdge * 22 +
+          defChem.defenseBonus * 24;
 
         const missingDefenders = defTeam.onPitchIds.filter((id) => id === null).length;
         const manAdvantageBonus = missingDefenders * 4.5;
@@ -2498,9 +3107,9 @@ export function stepTacticalMatchTick(
         atkTeam.stats.shots += 1;
         targetBallX = isHomeAtk ? 975 : 25;
         targetBallY = 235 + Math.random() * 130;
-        ballArcHeight = 11;
+        ballArcHeight = shooterPers.id === 'BOMBARDEIRO' ? 8 : 11;
         motionKind = 'SHOT_FLIGHT';
-        motionDurationSec = 0.46;
+        motionDurationSec = shooterPers.id === 'BOMBARDEIRO' ? 0.41 : 0.46;
         dribbleChainCount = 0;
         postDribbleBoost = false;
 
@@ -2529,11 +3138,12 @@ export function stepTacticalMatchTick(
           });
           lastActionLabel = `GOOOOL de ${shooter.shortName}!`;
           nextPhase = 'GOAL_SCORED';
+          lastGoalSide = isHomeAtk ? 'HOME' : 'AWAY';
           targetBallX = isHomeAtk ? 986 : 14;
           targetBallY = 264 + Math.random() * 72;
           ballArcHeight = 13;
           motionKind = 'SHOT_FLIGHT';
-          motionDurationSec = 1.05;
+          motionDurationSec = 1.4;
           lastAssisterId = null;
           triangleReturnId = null;
         } else if (roll < goalProb + saveProb) {
@@ -2569,6 +3179,25 @@ export function stepTacticalMatchTick(
             targetBallX = isHomeAtk ? 945 : 55;
             targetBallY = 300;
           }
+        } else if (Math.random() < (shooterPers.id === 'BOMBARDEIRO' ? 0.28 : 0.16)) {
+          // NA TRAVE!
+          const postY = Math.random() < 0.5 ? 252 : 348;
+          const postX = isHomeAtk ? 958 : 42;
+          woodworkHitAt = { x: postX, y: postY, side: isHomeAtk ? 'RIGHT' : 'LEFT' };
+          newEvents.unshift({
+            minute,
+            type: 'SAVE',
+            teamId: atkTeam.club.id,
+            playerName: shooter.shortName,
+            description: `NA TRAVE! ${shooter.shortName} solta a finalização e carimba o poste de ${defGk.shortName}!`,
+          });
+          lastActionLabel = `NA TRAVE! Quase golaço de ${shooter.shortName}!`;
+          possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
+          nextPhase = 'BUILD_UP';
+          nextCarrierId = defGk.id;
+          controlSettleTicks = 1;
+          targetBallX = isHomeAtk ? 945 : 55;
+          targetBallY = 300;
         } else {
           lastActionLabel = `${shooter.shortName} arrisca o chute, mas a bola sai pela linha de fundo`;
           possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
@@ -2582,33 +3211,52 @@ export function stepTacticalMatchTick(
     }
     }
   } else if (carrier) {
-    // --- ORGANIC MIDFIELD / BUILD-UP CIRCULATION & ATTRIBUTE-SCALED DRIBBLING ---
+    // --- ORGANIC MIDFIELD / BUILD-UP CIRCULATION & PERSONALITY-DRIVEN PLAY ---
     const passer = carrier;
+    const passerPers = getPlayerPersonality(passer);
     const passerEnergy = atkTeam.liveEnergy[passer.id] ?? 85;
     const pasStat = effStat(passer, 'pas', passerEnergy, atkTeam.club.morale);
     const driStat = effStat(passer, 'dri', passerEnergy, atkTeam.club.morale);
     const velStat = effStat(passer, 'vel', passerEnergy, atkTeam.club.morale);
 
     const marker = closestDef;
+    const markerPers = getPlayerPersonality(marker);
     const markerEnergy = defTeam.liveEnergy[marker.id] ?? 85;
     const markerDef = effStat(marker, 'def', markerEnergy, defTeam.club.morale);
     const markerFis = effStat(marker, 'fis', markerEnergy, defTeam.club.morale);
 
     const foulChance =
-      closestDefInfo.dist < 110
+      effectiveDefDist < 128
         ? Math.max(
-            0.008,
-            0.024 +
-              (markerFis > 81 ? 0.02 : 0) +
-              defPressP.foulMod +
-              defStyleP.foulRiskBonus +
-              (markerEnergy < 55 ? 0.022 : 0)
+            0.004,
+            Math.min(
+              0.24,
+              (0.012 +
+                (markerFis >= 81 ? 0.011 : 0) +
+                defPressP.foulMod * 0.5 +
+                defStyleP.foulRiskBonus * 0.5 +
+                (markerEnergy < 50 ? 0.012 : 0)) *
+                markerPers.foulBias *
+                (isTargetedHard ? 2.1 : 1) *
+                (defTackleMode === 'HARD' ? 1.4 : defTackleMode === 'CAUTIOUS' ? 0.58 : 1)
+            )
           )
-        : 0.012;
+        : 0.004;
 
     if (Math.random() < foulChance) {
       defTeam.stats.foulsCommitted += 1;
-      const cardChance = Math.max(0.14, 0.25 + defPressP.yellowMod + defStyleP.yellowBias);
+      const cardChance = Math.max(
+        0.1,
+        Math.min(
+          0.76,
+          0.25 +
+            (markerPers.id === 'XERIFE' ? 0.14 : 0) +
+            (isTargetedHard ? 0.15 : 0) +
+            (defTackleMode === 'HARD' ? 0.1 : defTackleMode === 'CAUTIOUS' ? -0.1 : 0) +
+            defPressP.yellowMod +
+            defStyleP.yellowBias
+        )
+      );
 
       if (Math.random() < cardChance) {
         defTeam.yellowCards[marker.id] = (defTeam.yellowCards[marker.id] ?? 0) + 1;
@@ -2634,7 +3282,11 @@ export function stepTacticalMatchTick(
             type: 'YELLOW',
             teamId: defTeam.club.id,
             playerName: marker.shortName,
-            description: `Amarelo para ${marker.shortName} (${defTeam.club.identity.sigla}) por entrada dura em ${passer.shortName}.`,
+            description: isTargetedHard
+              ? `Amarelo para ${marker.shortName} (${defTeam.club.identity.sigla}) após cumprir ordem de entrada mais forte em ${passer.shortName}!`
+              : markerPers.id === 'XERIFE'
+              ? `Amarelo para o xerife ${marker.shortName} (${defTeam.club.identity.sigla}) por entrada firme em ${passer.shortName}!`
+              : `Amarelo para ${marker.shortName} (${defTeam.club.identity.sigla}) por entrada dura em ${passer.shortName}.`,
           });
         }
       } else {
@@ -2643,7 +3295,11 @@ export function stepTacticalMatchTick(
           type: 'FOUL',
           teamId: defTeam.club.id,
           playerName: marker.shortName,
-          description: `Falta de ${marker.shortName} em ${passer.shortName} no meio-campo.`,
+          description: isTargetedHard
+            ? `${marker.shortName} entra mais forte para intimidar ${passer.shortName} e o árbitro marca falta!`
+            : markerPers.id === 'XERIFE'
+            ? `Falta tática de ${marker.shortName} travando a saída de ${passer.shortName}.`
+            : `Falta de ${marker.shortName} em ${passer.shortName} no meio-campo.`,
         });
       }
 
@@ -2668,35 +3324,51 @@ export function stepTacticalMatchTick(
       postDribbleBoost = false;
       lastActionLabel = `Falta cobrada por ${atkTeam.club.identity.shortName}`;
     } else if (
-      // Long-range shot opportunity when facing Linha Baixa / Retranca outside box!
-      atkZone >= 56 &&
+      // Long-range shot opportunity: Bombardeiros & "Chutar de Longe" instruction trigger shots from outside the box!
+      atkZone >= 50 &&
       atkZone < 70 &&
       passer.position !== 'ZAG' &&
       passer.position !== 'GOL' &&
       Math.random() <
         Math.max(
-          0.02,
-          0.04 +
+          0.012,
+          (0.032 +
             defStyleP.concedeLongShots +
             defLineP.longShotAllow +
             (atkTeam.tactics.playStyle === 'TUDO_OU_NADA' || atkTeam.tactics.mentality === 'ULTRAOFENSIVO'
-              ? 0.06
-              : 0)
+              ? 0.05
+              : 0)) *
+            passerPers.longShotBias *
+            (atkPlan?.shotInstruction === 'LONG_SHOTS'
+              ? 2.25
+              : atkPlan?.shotInstruction === 'INSIDE_BOX'
+              ? 0.4
+              : 1)
         )
     ) {
       const fin = effStat(passer, 'fin', passerEnergy, atkTeam.club.morale);
       const pow = effStat(passer, 'fis', passerEnergy, atkTeam.club.morale);
-      const gkAbility = effStat(defGk, 'def', defTeam.liveEnergy[defGk.id] ?? 90, defTeam.club.morale) * 0.62 + defGk.ovr * 0.38;
+      const gkAbility =
+        effStat(defGk, 'def', defTeam.liveEnergy[defGk.id] ?? 90, defTeam.club.morale) * 0.62 +
+        defGk.ovr * 0.38;
       atkTeam.stats.shots += 1;
       targetBallX = isHomeAtk ? 975 : 25;
       targetBallY = 242 + Math.random() * 116;
-      ballArcHeight = 14;
+      ballArcHeight = passerPers.id === 'BOMBARDEIRO' ? 10 : 14;
       motionKind = 'SHOT_FLIGHT';
-      motionDurationSec = 0.56;
+      motionDurationSec = passerPers.id === 'BOMBARDEIRO' ? 0.46 : 0.56;
       dribbleChainCount = 0;
       postDribbleBoost = false;
 
-      const longGoalProb = Math.max(0.03, Math.min(0.2, 0.07 + (fin * 0.68 + pow * 0.32 - gkAbility) * 0.007));
+      const longGoalProb = Math.max(
+        0.03,
+        Math.min(
+          0.23,
+          0.07 +
+            (fin * 0.68 + pow * 0.32 - gkAbility) * 0.007 +
+            (passerPers.id === 'BOMBARDEIRO' ? 0.035 : 0)
+        )
+      );
       if (Math.random() < longGoalProb) {
         atkTeam.stats.shotsOnTarget += 1;
         if (isHomeAtk) homeGoals += 1;
@@ -2707,14 +3379,18 @@ export function stepTacticalMatchTick(
           type: 'GOAL',
           teamId: atkTeam.club.id,
           playerName: passer.shortName,
-          description: `GOLAÇO DE FORA DA ÁREA! ${passer.name} aproveita o espaço na intermediária e solta uma bomba no ângulo de ${defGk.shortName}!`,
+          description:
+            passerPers.id === 'BOMBARDEIRO'
+              ? `GOLAÇO DE LONGE! ${passer.name} solta um foguete característico de fora da área no ângulo de ${defGk.shortName}!`
+              : `GOLAÇO DE FORA DA ÁREA! ${passer.name} aproveita o espaço na intermediária e solta uma bomba no ângulo de ${defGk.shortName}!`,
         });
         lastActionLabel = `Golaço de longe · ${passer.shortName}!`;
         nextPhase = 'GOAL_SCORED';
+        lastGoalSide = isHomeAtk ? 'HOME' : 'AWAY';
         targetBallX = isHomeAtk ? 986 : 14;
         targetBallY = 264 + Math.random() * 72;
-        motionDurationSec = 1.05;
-      } else if (Math.random() < 0.56) {
+        motionDurationSec = 1.4;
+      } else if (Math.random() < 0.54) {
         atkTeam.stats.shotsOnTarget += 1;
         defTeam.stats.saves += 1;
         newEvents.unshift({
@@ -2722,7 +3398,7 @@ export function stepTacticalMatchTick(
           type: 'SAVE',
           teamId: defTeam.club.id,
           playerName: defGk.shortName,
-          description: `Chute de média distância de ${passer.shortName}, mas ${defGk.shortName} espalma seguro!`,
+          description: `Bomba de longa distância de ${passer.shortName}, mas ${defGk.shortName} espalma seguro!`,
         });
         possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
         nextPhase = 'BUILD_UP';
@@ -2730,7 +3406,25 @@ export function stepTacticalMatchTick(
         controlSettleTicks = 1;
         targetBallX = isHomeAtk ? 945 : 55;
         targetBallY = 300;
-        lastActionLabel = `${defGk.shortName} defende chute de fora de ${passer.shortName}`;
+        lastActionLabel = `${defGk.shortName} defende bomba de fora de ${passer.shortName}`;
+      } else if (Math.random() < (passerPers.id === 'BOMBARDEIRO' ? 0.3 : 0.14)) {
+        const postY = Math.random() < 0.5 ? 252 : 348;
+        const postX = isHomeAtk ? 958 : 42;
+        woodworkHitAt = { x: postX, y: postY, side: isHomeAtk ? 'RIGHT' : 'LEFT' };
+        newEvents.unshift({
+          minute,
+          type: 'SAVE',
+          teamId: atkTeam.club.id,
+          playerName: passer.shortName,
+          description: `NA TRAVE! Foguete de longe de ${passer.shortName} explode no travessão!`,
+        });
+        possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
+        nextPhase = 'BUILD_UP';
+        nextCarrierId = defGk.id;
+        controlSettleTicks = 1;
+        targetBallX = isHomeAtk ? 945 : 55;
+        targetBallY = 300;
+        lastActionLabel = `NA TRAVE! Foguete de ${passer.shortName}!`;
       } else {
         possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
         nextPhase = 'BUILD_UP';
@@ -2738,7 +3432,7 @@ export function stepTacticalMatchTick(
         controlSettleTicks = 1;
         targetBallX = isHomeAtk ? 945 : 55;
         targetBallY = 300;
-        lastActionLabel = `${passer.shortName} arrisca de longe contra a retranca, mas sai por cima`;
+        lastActionLabel = `${passer.shortName} arrisca de longe, mas a bola passa raspando`;
       }
     } else {
       const isTransitionCounter =
@@ -2747,23 +3441,34 @@ export function stepTacticalMatchTick(
           atkTeam.tactics.playStyle === 'TRANSICAO_RAPIDA' ||
           atkFocusP.id === 'COUNTER');
 
-      // ATTRIBUTE-SCALED DRIBBLE PROPENSITY modulated by PlayStyle & Focus
-      const isDefenderOrLowDri = passer.position === 'ZAG' || passer.position === 'GOL' || driStat < 73;
-      const maxChains = driStat >= 85 ? 3 : driStat >= 77 ? 2 : 1;
+      // ATTRIBUTE + PERSONALITY DRIVEN DRIBBLE PROPENSITY
+      const isDefenderOrLowDri = passer.position === 'ZAG' || passer.position === 'GOL' || driStat < 72;
+      const maxChains =
+        passerPers.id === 'DRIBLADOR'
+          ? 3
+          : driStat >= 85
+          ? 3
+          : driStat >= 77
+          ? 2
+          : 1;
       let wCarry = 0;
       if (prev.dribbleChainCount < maxChains) {
         if (isDefenderOrLowDri) {
           wCarry = 5;
         } else if (driStat >= 86) {
-          wCarry = 44;
+          wCarry = 42;
         } else if (driStat >= 80) {
           wCarry = 28;
         } else {
           wCarry = 15;
         }
-        wCarry = wCarry * atkStyleP.carryMult * atkFocusP.carryMult;
-        if (isTransitionCounter && velStat >= 78) wCarry *= 1.35;
-        if (prev.lastDecisionKind === 'CARRY' && driStat < 84) wCarry = Math.max(3, wCarry - 10);
+        wCarry = wCarry * atkStyleP.carryMult * atkFocusP.carryMult * passerPers.dribbleBias;
+        if (isTransitionCounter && (velStat >= 78 || passerPers.id === 'VELOCISTA')) {
+          wCarry *= 1.35 * passerPers.sprintBias;
+        }
+        if (prev.lastDecisionKind === 'CARRY' && driStat < 84 && passerPers.id !== 'DRIBLADOR') {
+          wCarry = Math.max(3, wCarry - 10);
+        }
       }
 
       // PASSING CIRCULATION vs SWITCH vs RECYCLE vs PROGRESSIVE FORWARD PASSES
@@ -2771,6 +3476,8 @@ export function stepTacticalMatchTick(
         (36 + (isDefenderOrLowDri ? 16 : 0) + (prev.triangleReturnId ? 10 : 0)) *
         atkStyleP.triangleMult *
         atkPassP.triangleMult *
+        passerPers.passVisionBias *
+        (atkPlan?.shotInstruction === 'INSIDE_BOX' ? 1.24 : 1) *
         (1 + atkFormP.midfieldCtrl * 0.45);
       const wTriangle = isTransitionCounter ? baseTriangle * 0.58 : baseTriangle;
 
@@ -2782,6 +3489,7 @@ export function stepTacticalMatchTick(
           atkStyleP.switchMult *
           atkPassP.switchMult *
           atkFocusP.switchMult *
+          passerPers.switchBias *
           (1 + atkFormP.wingTransition * 0.6)
       );
 
@@ -2807,35 +3515,45 @@ export function stepTacticalMatchTick(
       const dir = isHomeAtk ? 1 : -1;
 
       if ((pickR -= wCarry) <= 0) {
-        // --- DRIBLE & CONDUÇÃO PROPORCIONAL AO ATRIBUTO DRI & VEL ---
+        // --- DRIBLE & CONDUÇÃO PROPORCIONAL AO ATRIBUTO DRI, VEL & PERSONALIDADE ---
         const spaceBehindDef =
           defStyleP.spaceBehindVulnerability +
           defMentP.spaceBehindRisk +
           (defTeam.tactics.defensiveLine === 'ADIANTADA' ? 0.14 : 0);
         const speedBreakawayBonus =
-          (isTransitionCounter || atkFocusP.id === 'COUNTER') && velStat >= 79
-            ? (velStat - 74) * 0.45 * (1 + spaceBehindDef * 2)
+          (isTransitionCounter || atkFocusP.id === 'COUNTER' || passerPers.id === 'VELOCISTA') &&
+          velStat >= 76
+            ? (velStat - 72) * 0.48 * passerPers.sprintBias * (1 + spaceBehindDef * 2)
             : 0;
+        const persDribbleEdge =
+          (passerPers.id === 'DRIBLADOR' ? 4.5 : 0) -
+          (markerPers.tackleAggression - 1) * 10 -
+          (isManMarked ? 3.5 : 0) -
+          (isTargetedHard ? 3.0 : 0) -
+          (inLockedChannel ? 2.8 : 0);
 
         const duelProb = Math.max(
-          0.35,
+          0.32,
           Math.min(
             0.93,
             0.58 +
               (driStat * 0.72 +
                 velStat * 0.28 +
-                speedBreakawayBonus -
+                speedBreakawayBonus +
+                persDribbleEdge -
                 (markerDef * 0.58 + markerFis * 0.42)) *
                 0.015
           )
         );
-        const contested = closestDefInfo.dist < 130 || Math.random() < 0.45;
+        const contested = effectiveDefDist < 135 || isManMarked || Math.random() < 0.45;
         const dribbleOk = !contested || Math.random() < duelProb;
 
         if (dribbleOk) {
           const carryX = isDefenderOrLowDri
             ? 32 + Math.random() * 24
-            : (isTransitionCounter ? 72 : 56) + Math.random() * 52;
+            : ((isTransitionCounter || passerPers.id === 'VELOCISTA' ? 74 : 56) +
+                Math.random() * 52) *
+              (passerPers.id === 'VELOCISTA' ? 1.12 : 1.0);
           const isWinger = passer.position === 'PE' || passer.position === 'PD';
           const driftY = isWinger
             ? fromY < 300
@@ -2848,13 +3566,14 @@ export function stepTacticalMatchTick(
           ballArcHeight = 1.5;
           motionKind = 'DRIBBLE_RUN';
           motionDurationSec = Math.max(
-            0.38,
-            (driStat >= 85 ? 0.54 : 0.64) * atkStyleP.tempoMult
+            0.36,
+            (driStat >= 85 || passerPers.id === 'VELOCISTA' ? 0.5 : 0.62) * atkStyleP.tempoMult
           );
           lastDecisionKind = 'CARRY';
           triangleReturnId = null;
           dribbleChainCount = prev.dribbleChainCount + 1;
-          postDribbleBoost = driStat >= 82 || isTransitionCounter;
+          postDribbleBoost =
+            driStat >= 82 || passerPers.id === 'DRIBLADOR' || isTransitionCounter;
 
           if ((targetBallY <= 56 || targetBallY >= 544) && Math.random() < 0.24) {
             throwInSideY = targetBallY <= 56 ? 'TOP' : 'BOTTOM';
@@ -2943,16 +3662,21 @@ export function stepTacticalMatchTick(
             ? -6
             : 0;
         const pressCutPenalty =
-          defPressP.pressMod * 0.4 + defStyleP.pressBonus * 0.35 + defFormP.centralShield * 10;
+          defPressP.pressMod * 0.4 +
+          defStyleP.pressBonus * 0.35 +
+          defFormP.centralShield * 10 +
+          (isManMarked ? 4.5 : 0) +
+          (inLockedChannel ? 3.5 : 0);
 
         const shortProb = Math.max(
-          0.83,
+          0.8,
           Math.min(
             0.98,
             0.9 +
               (pasStat +
                 atkStyleP.passAccBonus +
                 atkPassP.passAccBonus +
+                (passerPers.id === 'MAESTRO' ? 4.5 : 0) +
                 tikiFragilityPenalty -
                 markerDef -
                 pressCutPenalty +
@@ -2973,7 +3697,8 @@ export function stepTacticalMatchTick(
           triangleReturnId =
             passer.position === 'ZAG' || passer.position === 'GOL' ? null : passer.id;
           nextCarrierId = receiver.id;
-          controlSettleTicks = atkStyleP.oneTouchCapable ? 0 : 1;
+          controlSettleTicks =
+            atkStyleP.oneTouchCapable || passerPers.id === 'MAESTRO' ? 0 : 1;
           lastDecisionKind = 'TRIANGLE';
           const nextZone = isHomeAtk ? targetBallX / 10 : (1000 - targetBallX) / 10;
           nextPhase = nextZone >= 70 ? 'ATTACK_BOX' : 'BUILD_UP';
@@ -3132,17 +3857,20 @@ export function stepTacticalMatchTick(
             : 0;
 
         const successProb = Math.max(
-          0.68,
+          0.65,
           Math.min(
-            0.95,
+            0.96,
             0.81 +
               (pasStat * 0.72 +
                 driStat * 0.28 +
                 atkPassP.passAccBonus +
                 atkStyleP.passAccBonus +
+                (passerPers.id === 'MAESTRO' ? 5.5 : 0) +
                 speedCounterPassBonus -
                 markerDef -
                 defPressP.pressMod * 0.45 -
+                (isManMarked ? 4.5 : 0) -
+                (inLockedChannel ? 4.0 : 0) -
                 throughBallBlockPenalty +
                 missingDefBonus +
                 postDribbleKeyPassBonus) *
@@ -3151,7 +3879,56 @@ export function stepTacticalMatchTick(
         );
 
         dribbleChainCount = 0;
-        if (Math.random() < successProb) {
+        const offsideCheck = checkOffsideOnPass(
+          prev,
+          defPlayers,
+          passer,
+          receiver,
+          fromX,
+          aim.x,
+          isHomeAtk,
+          defTeam
+        );
+
+        if (offsideCheck.offside) {
+          atkTeam.stats.offsides += 1;
+          possessionSide = isHomeAtk ? 'AWAY' : 'HOME';
+          // Pick closest defending ZAG/LE/LD/VOL to visibly run and fetch the ball at the offside spot
+          const spotY = Math.max(58, Math.min(542, aim.y));
+          const defOutfield = defPlayers.filter(
+            (p) => p.position !== 'GOL' && ['ZAG', 'LE', 'LD', 'VOL'].includes(p.position)
+          );
+          const fetcher =
+            (isHomeAtk && offsideCheck.spotX > 880) || (!isHomeAtk && offsideCheck.spotX < 120)
+              ? defGk
+              : findClosestFieldPlayer(
+                  prev,
+                  defOutfield.length > 0 ? defOutfield : defPlayers,
+                  offsideCheck.spotX,
+                  spotY
+                ).player;
+
+          nextCarrierId = fetcher.id;
+          duelDefenderId = fetcher.id;
+          controlSettleTicks = 0;
+          lastAssisterId = null;
+          triangleReturnId = null;
+          postDribbleBoost = false;
+          targetBallX = offsideCheck.spotX;
+          targetBallY = spotY;
+          ballArcHeight = 4;
+          motionKind = 'SET_PIECE';
+          motionDurationSec = 1.35;
+          nextPhase = 'OFFSIDE';
+          newEvents.unshift({
+            minute,
+            type: 'OFFSIDE',
+            teamId: atkTeam.club.id,
+            playerName: receiver.shortName,
+            description: `Impedimento! Bandeira levantada para ${receiver.shortName} (${atkTeam.club.identity.sigla}). ${fetcher.shortName} busca a bola para cobrar.`,
+          });
+          lastActionLabel = `IMPEDIMENTO! Bandeirinha ergue a bandeira e ${fetcher.shortName} vai buscar a bola`;
+        } else if (Math.random() < successProb) {
           atkTeam.stats.passesCompleted += 1;
           targetBallX = aim.x;
           targetBallY = aim.y;
@@ -3192,6 +3969,19 @@ export function stepTacticalMatchTick(
     }
   }
 
+  // Compute live offside lines (second-to-last defender X for both sides) for the linesmen
+  const computeLineX = (team: LiveTeamState, isHomeDef: boolean) => {
+    const fieldDefs = getOnPitchPlayers(team).filter((p) => p.position !== 'GOL');
+    if (fieldDefs.length === 0) return isHomeDef ? 250 : 750;
+    let deepest = isHomeDef ? Infinity : -Infinity;
+    for (const d of fieldDefs) {
+      const pos = prev.playerLivePos[d.id];
+      const x = pos ? pos.x : isHomeDef ? 250 : 750;
+      if (isHomeDef ? x < deepest : x > deepest) deepest = x;
+    }
+    return Math.max(70, Math.min(930, deepest));
+  };
+
   const nextState: TacticalMatchState = {
     ...prev,
     minuteFloat: nextMinuteFloat,
@@ -3213,6 +4003,10 @@ export function stepTacticalMatchTick(
     targetBallX,
     targetBallY,
     ballArcHeight,
+    offsideLineHomeX: computeLineX(home, true),
+    offsideLineAwayX: computeLineX(away, false),
+    lastGoalSide,
+    woodworkHitAt,
     homeGoals,
     awayGoals,
     home,

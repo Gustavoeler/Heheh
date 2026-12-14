@@ -25,8 +25,47 @@ export type MatchEntryMode = 'IMMEDIATE' | 'SCHEDULED';
 
 export type MarketRule = 'EVERY_3_ROUNDS_20_TO_09' | 'ALWAYS_OPEN';
 
-export type ShieldShape = 'classic' | 'crest' | 'diamond' | 'round' | 'crown_shield';
-export type ShieldIcon = 'crown' | 'star' | 'bolt' | 'trophy' | 'ball' | 'stripes' | 'shield_cross';
+export type ShieldShape =
+  | 'classic'
+  | 'crest'
+  | 'diamond'
+  | 'round'
+  | 'crown_shield'
+  | 'hexagon'
+  | 'banner'
+  | 'modern_v';
+
+export type ShieldIcon =
+  | 'crown'
+  | 'star'
+  | 'bolt'
+  | 'trophy'
+  | 'ball'
+  | 'stripes'
+  | 'shield_cross'
+  | 'eagle'
+  | 'lion'
+  | 'flame'
+  | 'anchor'
+  | 'sword'
+  | 'wings'
+  | 'none';
+
+export type ShieldPattern =
+  | 'diagonal'
+  | 'solid'
+  | 'half_vertical'
+  | 'half_horizontal'
+  | 'stripes_vertical'
+  | 'stripes_horizontal'
+  | 'sash'
+  | 'chevron'
+  | 'quartered';
+
+export type ShieldBorderStyle = 'single' | 'double' | 'thick' | 'minimal';
+export type ShieldBannerStyle = 'ribbon' | 'pill' | 'top_arch' | 'none';
+export type ShieldTopOrnament = 'none' | 'crown' | 'laurel';
+
 export type KitPattern = 'solid' | 'diagonal' | 'vertical_stripes' | 'hoops' | 'shoulders';
 
 export interface ClubIdentity {
@@ -39,6 +78,13 @@ export interface ClubIdentity {
     primaryColor: string;
     secondaryColor: string;
     accentColor: string;
+    pattern?: ShieldPattern;
+    borderStyle?: ShieldBorderStyle;
+    bannerStyle?: ShieldBannerStyle;
+    bannerColor?: string;
+    siglaColor?: string;
+    starsCount?: number;
+    topOrnament?: ShieldTopOrnament;
   };
   homeKit: {
     shirtPrimary: string;
@@ -73,6 +119,7 @@ export interface Player {
   realClubCode: string;
   competition: 'BRASILEIRAO' | 'CHAMPIONS';
   position: Position;
+  secondaryPositions?: Position[];
   ovr: number;
   age: number;
   energy: number; // 0-100
@@ -108,16 +155,44 @@ export type PressureLevel = 'BAIXA' | 'MEDIA' | 'ALTA';
 export type DefensiveLine = 'RECUADA' | 'EQUILIBRADA' | 'ADIANTADA';
 export type PassingStyle = 'CURTO' | 'MISTO' | 'LONGO';
 
+export type TeamSizeMode = 5 | 11;
+
 export type FormationId =
   | '4-3-3 Ofensivo'
   | '4-4-2 Clássico'
   | '4-2-3-1'
   | '3-5-2'
   | '5-3-2'
-  | '4-1-4-1';
+  | '4-1-4-1'
+  | '2-1-1 (4+1)'
+  | '1-2-1 (4+1)'
+  | '2-2 (4+1)'
+  | '1-1-2 (4+1)'
+  | '3-1 (4+1)';
 
 export type AttackFocus = 'BALANCED' | 'LEFT' | 'RIGHT' | 'CENTER' | 'COUNTER';
 export type SetPieceMode = 'NORMAL' | 'AERIAL' | 'SHORT';
+
+export type ManMarkIntensity = 'PRESS_ALL_GAME' | 'HARD_TACKLE';
+export type ChannelLock = 'NONE' | 'LEFT' | 'CENTER' | 'RIGHT';
+export type ShotInstruction = 'BALANCED' | 'LONG_SHOTS' | 'INSIDE_BOX';
+export type TeamTackleIntensity = 'CAUTIOUS' | 'NORMAL' | 'HARD';
+
+export interface OpponentManMarkRule {
+  targetPlayerId: string;
+  markerPlayerId: string;
+  intensity: ManMarkIntensity;
+}
+
+export interface OpponentTacticalPlan {
+  targetOpponentId?: string;
+  manMarks?: OpponentManMarkRule[];
+  hardTacklePlayerIds?: string[];
+  lockChannel?: ChannelLock;
+  shotInstruction?: ShotInstruction;
+  tackleIntensity?: TeamTackleIntensity;
+  offsideTrap?: boolean;
+}
 
 export interface TeamTactics {
   formation: FormationId;
@@ -129,6 +204,7 @@ export interface TeamTactics {
   attackFocus?: AttackFocus;
   setPieceMode?: SetPieceMode;
   setPieceTakerId?: string;
+  opponentPlan?: OpponentTacticalPlan;
 }
 
 export interface ScoutAssignment {
@@ -152,7 +228,7 @@ export interface Club {
   identity: ClubIdentity;
   budgetM: number; // Caixa em R$ Milhões (compartilhado entre leilão, mercado, treino, olheiros)
   morale: number;
-  starterIds: string[]; // 11 ids
+  starterIds: string[]; // 11 ids (or 5 ids in 4+1 mode)
   benchIds: string[];   // up to 7 ids
   reserveIds: string[]; // remaining squad
   players: Player[];
@@ -167,6 +243,12 @@ export interface Club {
   goalsAgainst: number;
   form: ('V' | 'E' | 'D')[];
   trainedThisRound: number;
+  winStreak?: number;
+  bestWinStreak?: number;
+  cleanSheets?: number;
+  managerXp?: number;
+  claimedMissionIds?: string[];
+  stylesWonWith?: PlayStyleId[];
 }
 
 export interface MatchEvent {
@@ -182,6 +264,7 @@ export interface MatchEvent {
     | 'FULLTIME'
     | 'FOUL'
     | 'PENALTY'
+    | 'OFFSIDE'
     | 'CORNER'
     | 'FREE_KICK'
     | 'THROWIN'
@@ -220,19 +303,6 @@ export interface MarketListing {
   createdAt: number;
 }
 
-export interface SquadAuctionLot {
-  id: string;
-  realClubName: string;
-  competition: 'BRASILEIRAO' | 'CHAMPIONS';
-  avgOvr: number;
-  playerCount: number;
-  players: Player[];
-  currentBidM: number;
-  leadingClubId: string | null;
-  leadingName: string;
-  sold: boolean;
-}
-
 export interface CardAuctionLot {
   id: string;
   tierLabel: 'LENDA' | 'CRAQUE' | 'PROMESSA';
@@ -246,12 +316,12 @@ export interface CardAuctionLot {
 
 export interface AuctionState {
   isOpen: boolean;
-  mode: 'SQUAD_45MIN' | 'CARD_1V1';
+  mode: 'CARD_1V1';
+  expressMode?: boolean;
   startTimeLabel: string;
   durationMinutes: number; // default 45
   secondsRemaining: number; // 45 * 60 = 2700
   finalized: boolean;
-  squadLots: SquadAuctionLot[];
   cardLots: CardAuctionLot[];
   activeCardIndex: number;
 }
@@ -278,6 +348,8 @@ export interface Room {
   marketRule: MarketRule;
   auctionStartTime: string; // e.g., "09:00"
   maxClubs: number;
+  teamSize?: TeamSizeMode; // 11 (10+1) default or 5 (4+1)
+  startingBudgetM?: number;
   currentRound: number;
   totalRounds: number;
   status: 'AUCTION' | 'IN_PROGRESS' | 'KNOCKOUT' | 'FINISHED';

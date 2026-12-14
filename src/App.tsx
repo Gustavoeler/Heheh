@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   Calendar,
@@ -29,7 +29,7 @@ import {
 } from './components/LoginAndLobbyViews';
 import { MarketView } from './components/MarketView';
 import { Match25DView } from './components/Match25DView';
-import { MatchesView } from './components/MatchesView';
+import { MatchesFilterMode, MatchesView } from './components/MatchesView';
 import { MoneyRainOverlay } from './components/MoneyRainOverlay';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { AdminOwnerView, RoomsView } from './components/RoomsAndAdminViews';
@@ -45,6 +45,7 @@ import {
   subscribeMyRooms,
   subscribePublicRooms,
   syncUserProfileDocs,
+  testConnection,
   updateRemoteRoomStatus,
   updateRoomMemberClub,
 } from './lib/firebase';
@@ -72,14 +73,22 @@ import {
   applyMatchResultToRoom,
   autoSetLineup,
   buildLibertadoresFromRooms,
+  createAuctionState,
   createInitialRooms,
   createRoom,
   fillRemainingSquadIfNeeded,
+  finalizeAuctionRosters,
+  getRoomTeamSize,
+  getSortedStandings,
   isMarketOpenForRoom,
+  sanitizeClubLineup,
+  sanitizeMarketListingsForRoom,
   simulateLibertadoresGroups,
   simulateToEndOfRoom,
 } from './utils/engine';
 import { formatMoneyM, generateUserCode, uid } from './utils/formatters';
+import { playRewardChimeFx } from './utils/sound';
+import { CoachMissionStatus, calculateMatchPayout } from './utils/tacticsCoach';
 
 interface PersistedState {
   hasJoinedSeason: boolean;
@@ -131,8 +140,129 @@ function loadInitialState(): PersistedState {
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedState;
       if (parsed && Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
+        const normalizedRooms = parsed.rooms.map((r) => {
+          const finalized = Boolean(r.auction?.finalized);
+          const rTeamSize = getRoomTeamSize(r);
+          const expectedCardsPerClub = rTeamSize === 5 ? 4 : 12;
+          let nextAuction = r.auction;
+
+          if (!finalized) {
+            if (!nextAuction || !Array.isArray(nextAuction.cardLots) || nextAuction.cardLots.length === 0) {
+              nextAuction = createAuctionState(
+                r.competition,
+                r.startingBudgetM ?? 500,
+                r.clubs.length,
+                rTeamSize
+              );
+            } else {
+              const firstUnresolved = nextAuction.cardLots.findIndex((c) => !c.resolved);
+              const rawIdx = typeof nextAuction.activeCardIndex === 'number' ? nextAuction.activeCardIndex : 0;
+              const safeIdx =
+                nextAuction.cardLots[rawIdx] && !nextAuction.cardLots[rawIdx].resolved
+                  ? rawIdx
+                  : firstUnresolved >= 0
+                  ? firstUnresolved
+                  : Math.max(0, nextAuction.cardLots.length - 1);
+
+              nextAuction = {
+                ...nextAuction,
+                isOpen: true,
+                mode: 'CARD_1V1' as const,
+                expressMode: Boolean(nextAuction.expressMode),
+                durationMinutes: 0,
+                secondsRemaining: 0,
+                activeCardIndex: safeIdx,
+                cardLots: nextAuction.cardLots.map((c, idx) =>
+                  idx === safeIdx && !c.resolved
+                    ? {
+                        ...c,
+                        secondsLeft:
+                          !c.secondsLeft || c.secondsLeft <= 0
+                            ? 3
+                            : Math.min(3, c.secondsLeft),
+                      }
+                    : !c.resolved && c.secondsLeft > 3
+                    ? { ...c, secondsLeft: 3 }
+                    : c
+                ),
+              };
+            }
+          } else {
+            nextAuction = {
+              ...nextAuction,
+              mode: 'CARD_1V1' as const,
+              cardLots: Array.isArray(nextAuction?.cardLots) ? nextAuction.cardLots : [],
+            };
+          }
+
+          // Upgrade untouched legacy rooms that started at old 180M default or old card pool size
+          const userClubInRoom = r.clubs.find((c) => c.isUser);
+          const noCardsResolvedYet =
+            !finalized &&
+            Array.isArray(nextAuction.cardLots) &&
+            nextAuction.cardLots.every((c) => !c.resolved);
+          const untouchedLegacyBudget =
+            noCardsResolvedYet &&
+            userClubInRoom &&
+            userClubInRoom.players.length === 0 &&
+            userClubInRoom.budgetM === 180;
+
+          const effectiveStartingBudget =
+            r.startingBudgetM ?? (untouchedLegacyBudget ? 500 : userClubInRoom?.budgetM ?? 500);
+
+          const expectedLegacyCards = nextAuction.expressMode
+            ? rTeamSize === 5
+              ? 24
+              : 40
+            : expectedCardsPerClub * r.clubs.length;
+
+          if (
+            noCardsResolvedYet &&
+            userClubInRoom &&
+            userClubInRoom.players.length === 0 &&
+            nextAuction.cardLots.length !== expectedLegacyCards
+          ) {
+            nextAuction = createAuctionState(
+              r.competition,
+              effectiveStartingBudget,
+              r.clubs.length,
+              rTeamSize,
+              Boolean(nextAuction.expressMode)
+            );
+          }
+
+          const normalizedClubs = noCardsResolvedYet && userClubInRoom && userClubInRoom.players.length === 0
+            ? r.clubs.map((c) => ({
+                ...c,
+                budgetM: untouchedLegacyBudget ? 500 : c.budgetM,
+                players: c.isUser ? c.players : [],
+                starterIds: c.isUser ? c.starterIds : new Array(rTeamSize).fill(''),
+                benchIds: c.isUser ? c.benchIds : [],
+                reserveIds: c.isUser ? c.reserveIds : [],
+              }))
+            : finalized
+            ? r.clubs.map((c) => sanitizeClubLineup(c, rTeamSize))
+            : r.clubs;
+
+          const sanitizedRoom: Room = {
+            ...r,
+            teamSize: rTeamSize,
+            startingBudgetM: effectiveStartingBudget,
+            clubs: normalizedClubs,
+            auction: nextAuction,
+          };
+          return {
+            ...sanitizedRoom,
+            marketListings: sanitizeMarketListingsForRoom(sanitizedRoom),
+          };
+        });
         return {
           ...parsed,
+          userProfile: {
+            ...parsed.userProfile,
+            isOwner: false,
+          },
+          rooms: normalizedRooms,
           adminSettings: {
             ...DEFAULT_ADMIN_SETTINGS,
             ...(parsed.adminSettings || {}),
@@ -180,20 +310,16 @@ function CopaManagerApp() {
       } else {
         const verifiedAdmin = isVerifiedAdminUser(user);
         setState((prev) => {
-          const fallbackName =
-            user.displayName?.trim() || prev.userProfile.name || 'Técnico Copa';
+          const fallbackName = prev.userProfile.name || 'Técnico Campeão';
           const fallbackCode =
             prev.userProfile.userCode || generateUserCode(fallbackName);
           return {
             ...prev,
             userProfile: {
               ...prev.userProfile,
-              name:
-                prev.userProfile.email === user.email
-                  ? prev.userProfile.name
-                  : fallbackName,
+              name: fallbackName,
               userCode: fallbackCode,
-              email: user.email || undefined,
+              email: undefined,
               isOwner: verifiedAdmin,
             },
           };
@@ -203,14 +329,15 @@ function CopaManagerApp() {
     return unsubscribe;
   }, []);
 
-  // 2. Sync authenticated profile + subscribe Firestore appConfig & rooms (only when signed in)
+  // 2. Sync authenticated profile + probe connection + subscribe Firestore appConfig & rooms (only when signed in)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
 
+    void testConnection();
+
     if (syncedUidRef.current !== firebaseUser.uid) {
       syncedUidRef.current = firebaseUser.uid;
-      const displayName =
-        firebaseUser.displayName?.trim() || state.userProfile.name || 'Técnico Copa';
+      const displayName = state.userProfile.name || 'Técnico Campeão';
       const userCode =
         state.userProfile.userCode || generateUserCode(displayName);
       void syncUserProfileDocs(
@@ -221,38 +348,54 @@ function CopaManagerApp() {
       );
     }
 
-    const unsubConfig = subscribeAppConfig((remoteConfig) => {
-      if (!remoteConfig) return;
-      setState((prev) => ({
-        ...prev,
-        adminSettings: {
-          ...prev.adminSettings,
-          prizeButtonValueText:
-            remoteConfig.prizeValueText || prev.adminSettings.prizeButtonValueText,
-          prizeHeadline:
-            remoteConfig.prizeHeadline || prev.adminSettings.prizeHeadline,
-          whatsappGroupUrl: remoteConfig.whatsappGroupUrl ?? '',
-          whatsappLabel:
-            remoteConfig.whatsappLabel || prev.adminSettings.whatsappLabel,
-          libertadoresBonusBaseM:
-            typeof remoteConfig.libertadoresBonusBaseM === 'number'
-              ? remoteConfig.libertadoresBonusBaseM
-              : prev.adminSettings.libertadoresBonusBaseM,
-          libertadoresBonusStepXM:
-            typeof remoteConfig.libertadoresBonusStepXM === 'number'
-              ? remoteConfig.libertadoresBonusStepXM
-              : prev.adminSettings.libertadoresBonusStepXM,
-        },
-      }));
-    });
+    const unsubConfig = subscribeAppConfig(
+      (remoteConfig) => {
+        if (!remoteConfig) return;
+        setState((prev) => ({
+          ...prev,
+          adminSettings: {
+            ...prev.adminSettings,
+            prizeButtonValueText:
+              remoteConfig.prizeValueText || prev.adminSettings.prizeButtonValueText,
+            prizeHeadline:
+              remoteConfig.prizeHeadline || prev.adminSettings.prizeHeadline,
+            whatsappGroupUrl: remoteConfig.whatsappGroupUrl ?? '',
+            whatsappLabel:
+              remoteConfig.whatsappLabel || prev.adminSettings.whatsappLabel,
+            libertadoresBonusBaseM:
+              typeof remoteConfig.libertadoresBonusBaseM === 'number'
+                ? remoteConfig.libertadoresBonusBaseM
+                : prev.adminSettings.libertadoresBonusBaseM,
+            libertadoresBonusStepXM:
+              typeof remoteConfig.libertadoresBonusStepXM === 'number'
+                ? remoteConfig.libertadoresBonusStepXM
+                : prev.adminSettings.libertadoresBonusStepXM,
+          },
+        }));
+      },
+      (err) => {
+        console.warn('Falha temporária ao sincronizar appConfig:', err.message);
+      }
+    );
 
-    const unsubPublic = subscribePublicRooms((rooms) => {
-      setPublicRooms(rooms);
-    });
+    const unsubPublic = subscribePublicRooms(
+      (rooms) => {
+        setPublicRooms(rooms);
+      },
+      (err) => {
+        console.warn('Falha temporária ao listar salas públicas:', err.message);
+      }
+    );
 
-    const unsubMine = subscribeMyRooms(firebaseUser.uid, (rooms) => {
-      setMyRooms(rooms);
-    });
+    const unsubMine = subscribeMyRooms(
+      firebaseUser.uid,
+      (rooms) => {
+        setMyRooms(rooms);
+      },
+      (err) => {
+        console.warn('Falha temporária ao listar minhas salas:', err.message);
+      }
+    );
 
     return () => {
       unsubConfig();
@@ -276,13 +419,34 @@ function CopaManagerApp() {
   const userClub: Club =
     activeRoom.clubs.find((c) => c.isUser) || activeRoom.clubs[0];
 
-  // 3-minute training room countdown
+  const nextUserFixture: MatchFixture | undefined = activeRoom.fixtures.find(
+    (f) =>
+      f.round === activeRoom.currentRound &&
+      (f.homeClubId === userClub.id || f.awayClubId === userClub.id)
+  );
+
+  const nextUserFixtureId = nextUserFixture?.id ?? null;
+  const nextUserFixtureStatus = nextUserFixture?.status ?? null;
+  const subViewRef = useRef(subView);
+  subViewRef.current = subView;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  // 3-minute countdown after auction ends (and between rounds in TRAINING_3MIN)
   useEffect(() => {
     if (flowStage !== 'SEASON') return;
-    const timer = setInterval(() => {
-      if (activeRoom.scheduleMode !== 'TRAINING_3MIN' || activeRoom.status === 'FINISHED') {
-        return;
-      }
+    if (!activeRoom.auction.finalized || activeRoom.status === 'FINISHED') {
+      setCountdownSeconds(0);
+      return;
+    }
+    const uses3MinCountdown =
+      activeRoom.scheduleMode === 'TRAINING_3MIN' || activeRoom.currentRound === 1;
+    if (!uses3MinCountdown) {
+      setCountdownSeconds(0);
+      return;
+    }
+
+    const syncTick = () => {
       const diffSec = Math.max(0, Math.ceil((activeRoom.nextTickAt - Date.now()) / 1000));
       setCountdownSeconds(diffSec);
       if (diffSec === 0 && !activeRoom.matchAlertActive) {
@@ -292,29 +456,70 @@ function CopaManagerApp() {
             r.id === activeRoom.id ? { ...r, matchAlertActive: true } : r
           ),
         }));
+        if (
+          nextUserFixtureId &&
+          nextUserFixtureStatus !== 'FINISHED' &&
+          subViewRef.current === 'NONE' &&
+          (activeTabRef.current === 'INICIO' || activeTabRef.current === 'JOGOS')
+        ) {
+          setLiveLibMatchId(null);
+          setLiveFixtureId(nextUserFixtureId);
+          setSubView('PARTIDA_25D');
+        }
       }
-    }, 1000);
+    };
+
+    syncTick();
+    const timer = setInterval(syncTick, 1000);
     return () => clearInterval(timer);
   }, [
     flowStage,
     activeRoom.id,
+    activeRoom.auction.finalized,
+    activeRoom.currentRound,
     activeRoom.matchAlertActive,
     activeRoom.nextTickAt,
     activeRoom.scheduleMode,
     activeRoom.status,
+    nextUserFixtureId,
+    nextUserFixtureStatus,
   ]);
+
+  // Safety guarantee: if active room is already FINISHED and Libertadores hasn't been generated yet, generate automatically
+  useEffect(() => {
+    if (flowStage !== 'SEASON') return;
+    if (activeRoom.status === 'FINISHED' && !state.libertadores.active) {
+      setState((prev) => {
+        if (prev.libertadores.active) return prev;
+        const { libertadores, updatedRooms } = buildLibertadoresFromRooms(
+          prev.rooms,
+          prev.adminSettings,
+          prev.activeRoomId
+        );
+        return {
+          ...prev,
+          rooms: updatedRooms,
+          libertadores,
+        };
+      });
+    }
+  }, [flowStage, activeRoom.status, state.libertadores.active]);
 
   const triggerMoneyRain = (label: string) => {
     setRainLabel(label);
     setTimeout(() => setRainLabel(null), 2800);
   };
 
-  const updateActiveRoom = (updater: (r: Room) => Room) => {
+  const activeRoomIdRef = useRef(activeRoom.id);
+  activeRoomIdRef.current = activeRoom.id;
+
+  const updateActiveRoom = useCallback((updater: (r: Room) => Room) => {
+    const targetId = activeRoomIdRef.current;
     setState((prev) => ({
       ...prev,
-      rooms: prev.rooms.map((r) => (r.id === activeRoom.id ? updater(r) : r)),
+      rooms: prev.rooms.map((r) => (r.id === targetId ? updater(r) : r)),
     }));
-  };
+  }, []);
 
   const updateUserClub = (updater: (c: Club) => Club) => {
     updateActiveRoom((r) => ({
@@ -323,18 +528,51 @@ function CopaManagerApp() {
     }));
   };
 
-  const nextUserFixture: MatchFixture | undefined = activeRoom.fixtures.find(
-    (f) =>
-      f.round === activeRoom.currentRound &&
-      (f.homeClubId === userClub.id || f.awayClubId === userClub.id)
-  );
+  const handleClaimMission = (mission: CoachMissionStatus) => {
+    if (!mission.completed || mission.claimed) return;
+    updateUserClub((c) => {
+      if ((c.claimedMissionIds || []).includes(mission.id)) return c;
+      return {
+        ...c,
+        budgetM: c.budgetM + mission.rewardCashM,
+        morale: Math.min(100, c.morale + mission.rewardMorale),
+        managerXp: (c.managerXp ?? 0) + mission.rewardXp,
+        claimedMissionIds: [...(c.claimedMissionIds || []), mission.id],
+      };
+    });
+    playRewardChimeFx(false);
+    triggerMoneyRain(
+      `${mission.title}: +${formatMoneyM(mission.rewardCashM)} & +${mission.rewardMorale}% Moral!`
+    );
+  };
+
+  const [matchesInitialFilter, setMatchesInitialFilter] =
+    useState<MatchesFilterMode>('ATUAL');
 
   const handleOpenMatch = (fixture: MatchFixture) => {
-    if (userClub.players.length < 11) {
+    if (!activeRoom.auction.finalized) {
+      setSubView('LEILAO');
+      setMoreOpen(false);
+      return;
+    }
+    if (fixture.round > activeRoom.currentRound) {
+      return;
+    }
+    const waiting3Min =
+      (activeRoom.scheduleMode === 'TRAINING_3MIN' || activeRoom.currentRound === 1) &&
+      !activeRoom.matchAlertActive &&
+      activeRoom.nextTickAt > Date.now();
+    if (waiting3Min) {
+      return;
+    }
+    const targetSize = getRoomTeamSize(activeRoom);
+    if (userClub.players.length < targetSize) {
       updateActiveRoom((room) => ({
         ...room,
         clubs: room.clubs.map((c) =>
-          c.id === userClub.id ? fillRemainingSquadIfNeeded(c, room.competition) : c
+          c.id === userClub.id
+            ? fillRemainingSquadIfNeeded(c, room.competition, targetSize)
+            : c
         ),
       }));
     }
@@ -379,19 +617,31 @@ function CopaManagerApp() {
               (result.homeGoals === result.awayGoals &&
                 (result.penaltyAwayGoals ?? 0) > (result.penaltyHomeGoals ?? 0)))));
 
-      setState((prev) => ({
-        ...prev,
-        libertadores: applyLibertadoresMatchResult(
+      let nextLibWasActive = false;
+      setState((prev) => {
+        const nextLib = applyLibertadoresMatchResult(
           prev.libertadores,
           liveLibMatchId,
           result.homeGoals,
           result.awayGoals,
           result.penaltyHomeGoals,
           result.penaltyAwayGoals
-        ),
-      }));
+        );
+        nextLibWasActive =
+          nextLib.active &&
+          nextLib.groups.some((g) => g.entries.some((e) => e.isUser));
+        return {
+          ...prev,
+          libertadores: nextLib,
+        };
+      });
       setLiveLibMatchId(null);
-      setSubView('LIBERTADORES');
+      if (activeRoom.status === 'FINISHED' && nextLibWasActive) {
+        setSubView('NONE');
+        setActiveTab('INICIO');
+      } else {
+        setSubView('LIBERTADORES');
+      }
       if (userWonLib) {
         triggerMoneyRain('Classificação garantida na Libertadores!');
       }
@@ -410,45 +660,52 @@ function CopaManagerApp() {
             (result.homeGoals === result.awayGoals &&
               (result.penaltyAwayGoals ?? 0) > (result.penaltyHomeGoals ?? 0)))));
 
-    updateActiveRoom((room) => {
-      const withMatch = applyMatchResultToRoom(
-        room,
-        result.fixtureId,
-        result.homeGoals,
-        result.awayGoals,
-        result.events,
-        result.scorers,
-        result.yellows,
-        {
-          penaltyHomeGoals: result.penaltyHomeGoals,
-          penaltyAwayGoals: result.penaltyAwayGoals,
-          reds: result.reds,
-          injuries: result.injuries,
-        }
-      );
-      return { ...withMatch, matchAlertActive: false };
-    });
+    let seasonCompletedNow = false;
+    let userQualifiedNow = false;
 
-    setSubView('NONE');
-    setLiveFixtureId(null);
-    if (userWon) {
-      triggerMoneyRain('Vitória do seu clube!');
-    }
-  };
-
-  const handleAdvanceRound = () => {
-    setState((prev) => ({
-      ...prev,
-      rooms: prev.rooms.map((r) => advanceRoomRound(r)),
-    }));
-  };
-
-  const handleSimulateToEnd = () => {
     setState((prev) => {
-      const simulatedRooms = prev.rooms.map((r) => simulateToEndOfRoom(r));
+      const targetId = activeRoomIdRef.current;
+      const roomsWithMatch = prev.rooms.map((r) => {
+        if (r.id !== targetId) return r;
+        const withMatch = applyMatchResultToRoom(
+          r,
+          result.fixtureId,
+          result.homeGoals,
+          result.awayGoals,
+          result.events,
+          result.scorers,
+          result.yellows,
+          {
+            penaltyHomeGoals: result.penaltyHomeGoals,
+            penaltyAwayGoals: result.penaltyAwayGoals,
+            reds: result.reds,
+            injuries: result.injuries,
+          }
+        );
+        return { ...withMatch, matchAlertActive: false };
+      });
+
+      const currentTarget = roomsWithMatch.find((r) => r.id === targetId);
+      const isFinalRoundDone =
+        Boolean(currentTarget) &&
+        currentTarget!.currentRound >= currentTarget!.totalRounds;
+
+      if (!isFinalRoundDone) {
+        return {
+          ...prev,
+          rooms: roomsWithMatch,
+        };
+      }
+
+      const finalizedRooms = roomsWithMatch.map((r) => advanceRoomRound(r));
       const { libertadores, updatedRooms } = buildLibertadoresFromRooms(
-        simulatedRooms,
-        prev.adminSettings
+        finalizedRooms,
+        prev.adminSettings,
+        targetId
+      );
+      seasonCompletedNow = true;
+      userQualifiedNow = libertadores.groups.some((g) =>
+        g.entries.some((e) => e.isUser)
       );
       return {
         ...prev,
@@ -456,7 +713,130 @@ function CopaManagerApp() {
         libertadores,
       };
     });
-    triggerMoneyRain('G-4 Classificado para a Libertadores!');
+
+    const userIsHomeFix = fix?.homeClubId === userClub.id;
+    const userGf = fix ? (userIsHomeFix ? result.homeGoals : result.awayGoals) : 0;
+    const userGa = fix ? (userIsHomeFix ? result.awayGoals : result.homeGoals) : 0;
+    const userDraw = Boolean(fix && !userWon && userGf === userGa);
+    const matchPayout = fix
+      ? calculateMatchPayout({
+          goalsFor: userGf,
+          goalsAgainst: userGa,
+          won: Boolean(userWon),
+          draw: userDraw,
+          prevWinStreak: userClub.winStreak ?? 0,
+        })
+      : null;
+
+    setSubView('NONE');
+    setLiveFixtureId(null);
+    if (seasonCompletedNow) {
+      setActiveTab('INICIO');
+      playRewardChimeFx(false);
+      triggerMoneyRain(
+        userQualifiedNow
+          ? 'G-4 Classificado para a Copa Libertadores!'
+          : 'Rodadas encerradas! Libertadores iniciada!'
+      );
+    } else if (userWon && matchPayout) {
+      playRewardChimeFx(false);
+      triggerMoneyRain(
+        `${matchPayout.headline} +${formatMoneyM(matchPayout.totalCashM)} em caixa`
+      );
+    } else if (userDraw && matchPayout && matchPayout.totalCashM > 0) {
+      triggerMoneyRain(`Empate premiado: +${formatMoneyM(matchPayout.totalCashM)} em caixa`);
+    }
+  };
+
+  const handleAdvanceRound = () => {
+    let completedNow = false;
+    let userQualifiedNow = false;
+    let soldPlayerToast: string | null = null;
+
+    setState((prev) => {
+      const prevActive =
+        prev.rooms.find((r) => r.id === prev.activeRoomId) || prev.rooms[0];
+      const prevUserClub = prevActive?.clubs.find((c) => c.isUser);
+      const prevUserListings = prevActive && prevUserClub
+        ? prevActive.marketListings.filter((l) => l.sellerClubId === prevUserClub.id)
+        : [];
+
+      const nextRooms = prev.rooms.map((r) => advanceRoomRound(r));
+      const nextActive =
+        nextRooms.find((r) => r.id === prev.activeRoomId) || nextRooms[0];
+
+      if (nextActive && prevUserClub && prevUserListings.length > 0) {
+        const soldListing = prevUserListings.find(
+          (l) => !nextActive.marketListings.some((nl) => nl.id === l.id)
+        );
+        if (soldListing) {
+          soldPlayerToast = `${soldListing.player.shortName} vendido por ${formatMoneyM(
+            soldListing.priceM
+          )}! Dinheiro creditado no caixa.`;
+        }
+      }
+
+      if (nextActive && nextActive.status === 'FINISHED') {
+        const { libertadores, updatedRooms } = buildLibertadoresFromRooms(
+          nextRooms,
+          prev.adminSettings,
+          prev.activeRoomId
+        );
+        completedNow = true;
+        userQualifiedNow = libertadores.groups.some((g) =>
+          g.entries.some((e) => e.isUser)
+        );
+        return {
+          ...prev,
+          rooms: updatedRooms,
+          libertadores,
+        };
+      }
+
+      return {
+        ...prev,
+        rooms: nextRooms,
+      };
+    });
+
+    if (completedNow) {
+      setSubView('NONE');
+      setActiveTab('INICIO');
+      triggerMoneyRain(
+        userQualifiedNow
+          ? 'G-4 Classificado para a Copa Libertadores!'
+          : 'Fim das rodadas! Libertadores liberada!'
+      );
+    } else if (soldPlayerToast) {
+      triggerMoneyRain(soldPlayerToast);
+    }
+  };
+
+  const handleSimulateToEnd = () => {
+    let userQualifiedNow = false;
+    setState((prev) => {
+      const simulatedRooms = prev.rooms.map((r) => simulateToEndOfRoom(r));
+      const { libertadores, updatedRooms } = buildLibertadoresFromRooms(
+        simulatedRooms,
+        prev.adminSettings,
+        prev.activeRoomId
+      );
+      userQualifiedNow = libertadores.groups.some((g) =>
+        g.entries.some((e) => e.isUser)
+      );
+      return {
+        ...prev,
+        rooms: updatedRooms,
+        libertadores,
+      };
+    });
+    setSubView('NONE');
+    setActiveTab('INICIO');
+    triggerMoneyRain(
+      userQualifiedNow
+        ? 'G-4 Classificado para a Copa Libertadores!'
+        : 'Rodadas encerradas! Libertadores aberta!'
+    );
   };
 
   const handleBuyMarketListing = (
@@ -464,6 +844,9 @@ function CopaManagerApp() {
   ): { ok: boolean; message: string } => {
     if (!isMarketOpenForRoom(activeRoom)) {
       return { ok: false, message: 'A janela de transferências está fechada.' };
+    }
+    if (listing.sellerClubId === userClub.id) {
+      return { ok: false, message: 'Você não pode contratar um jogador do seu próprio clube.' };
     }
     if (userClub.budgetM < listing.priceM) {
       return {
@@ -476,13 +859,25 @@ function CopaManagerApp() {
       ...room,
       marketListings: room.marketListings.filter((l) => l.id !== listing.id),
       clubs: room.clubs.map((c) => {
-        if (c.id !== userClub.id) return c;
-        return {
-          ...c,
-          budgetM: c.budgetM - listing.priceM,
-          players: [...c.players, listing.player],
-          reserveIds: [...c.reserveIds, listing.player.id],
-        };
+        if (c.id === userClub.id) {
+          return {
+            ...c,
+            budgetM: c.budgetM - listing.priceM,
+            players: [...c.players, listing.player],
+            reserveIds: [...c.reserveIds, listing.player.id],
+          };
+        }
+        if (listing.sellerClubId && c.id === listing.sellerClubId) {
+          const remainingPlayers = c.players.filter((p) => p.id !== listing.player.id);
+          const lineup = autoSetLineup(remainingPlayers, c.tactics.formation);
+          return {
+            ...c,
+            budgetM: c.budgetM + listing.priceM,
+            players: remainingPlayers,
+            ...lineup,
+          };
+        }
+        return c;
       }),
     }));
 
@@ -493,59 +888,57 @@ function CopaManagerApp() {
   };
 
   const handleSellPlayerToMarket = (player: Player, priceM: number) => {
+    const cleanPrice = Math.max(1, Math.min(999, Math.round(priceM)));
+    updateActiveRoom((room) => {
+      const alreadyListed = room.marketListings.some(
+        (l) => l.sellerClubId === userClub.id && l.player.id === player.id
+      );
+      if (alreadyListed) return room;
+
+      return {
+        ...room,
+        marketListings: [
+          {
+            id: uid('mkt'),
+            roomId: room.id,
+            player,
+            sellerClubId: userClub.id,
+            sellerName: userClub.identity.shortName,
+            priceM: cleanPrice,
+            createdAt: Date.now(),
+          },
+          ...room.marketListings,
+        ],
+      };
+    });
+  };
+
+  const handleCancelMarketListing = (listingId: string) => {
     updateActiveRoom((room) => ({
       ...room,
-      marketListings: [
-        {
-          id: uid('mkt'),
-          roomId: room.id,
-          player,
-          sellerClubId: userClub.id,
-          sellerName: userClub.identity.shortName,
-          priceM,
-          createdAt: Date.now(),
-        },
-        ...room.marketListings,
-      ],
-      clubs: room.clubs.map((c) => {
-        if (c.id !== userClub.id) return c;
-        const remainingPlayers = c.players.filter((p) => p.id !== player.id);
-        const lineup = autoSetLineup(remainingPlayers, c.tactics.formation);
-        return {
-          ...c,
-          budgetM: c.budgetM + priceM,
-          players: remainingPlayers,
-          ...lineup,
-        };
-      }),
+      marketListings: room.marketListings.filter(
+        (l) => !(l.id === listingId && l.sellerClubId === userClub.id)
+      ),
     }));
   };
 
-  const handleFinalizeAuction = () => {
+  const handleFinalizeAuction = (draftForUser = false) => {
     updateActiveRoom((room) => {
       if (room.auction.finalized) return room;
 
       let updatedClubs = [...room.clubs];
-
-      room.auction.squadLots.forEach((lot) => {
-        if (!lot.sold && lot.leadingClubId) {
-          updatedClubs = updatedClubs.map((c) => {
-            if (c.id !== lot.leadingClubId || c.budgetM < lot.currentBidM) return c;
-            const lineup = autoSetLineup(lot.players, c.tactics.formation);
-            return {
-              ...c,
-              budgetM: c.budgetM - lot.currentBidM,
-              players: lot.players,
-              ...lineup,
-            };
-          });
-        }
-      });
+      const targetSize = getRoomTeamSize(room);
 
       room.auction.cardLots.forEach((card) => {
         if (!card.resolved && card.leadingClubId) {
           updatedClubs = updatedClubs.map((c) => {
-            if (c.id !== card.leadingClubId || c.budgetM < card.currentBidM) return c;
+            if (
+              c.id !== card.leadingClubId ||
+              c.players.length >= targetSize ||
+              c.budgetM < card.currentBidM
+            ) {
+              return c;
+            }
             if (c.players.some((p) => p.id === card.player.id)) return c;
             const nextPlayers = [...c.players, card.player];
             const lineup = autoSetLineup(nextPlayers, c.tactics.formation);
@@ -559,21 +952,36 @@ function CopaManagerApp() {
         }
       });
 
-      updatedClubs = updatedClubs.map((c) =>
-        fillRemainingSquadIfNeeded(c, room.competition)
+      updatedClubs = finalizeAuctionRosters(
+        updatedClubs,
+        room.auction.cardLots,
+        room.competition,
+        room.startingBudgetM ?? 500,
+        targetSize,
+        {
+          draftForUser,
+          expressMode: Boolean(room.auction.expressMode),
+        }
       );
 
-      return {
+      const nextRoom: Room = {
         ...room,
         clubs: updatedClubs,
+        matchAlertActive: false,
+        nextTickAt: Date.now() + 180_000,
         auction: {
           ...room.auction,
+          mode: 'CARD_1V1',
           isOpen: false,
           finalized: true,
           secondsRemaining: 0,
-          squadLots: room.auction.squadLots.map((l) => ({ ...l, sold: true })),
           cardLots: room.auction.cardLots.map((c) => ({ ...c, resolved: true })),
         },
+      };
+
+      return {
+        ...nextRoom,
+        marketListings: sanitizeMarketListingsForRoom(nextRoom),
       };
     });
 
@@ -581,9 +989,14 @@ function CopaManagerApp() {
       void updateRemoteRoomStatus(selectedSession.remoteRoom.roomId, 'IN_PROGRESS');
     }
 
+    setCountdownSeconds(180);
     setSubView('NONE');
     setActiveTab('INICIO');
-    triggerMoneyRain('Elenco Pronto! Leilão Finalizado!');
+    triggerMoneyRain(
+      draftForUser
+        ? 'Auxiliar completou o elenco com base OVR 76! Partidas começam em 3 minutos!'
+        : 'Leilão finalizado! Vagas abertas preenchidas com OVR 76. Partidas começam em 3 minutos!'
+    );
   };
 
   const handleSaveIdentity = (updated: ClubIdentity) => {
@@ -603,7 +1016,8 @@ function CopaManagerApp() {
     setState((prev) => {
       const { libertadores, updatedRooms } = buildLibertadoresFromRooms(
         prev.rooms,
-        prev.adminSettings
+        prev.adminSettings,
+        prev.activeRoomId
       );
       return {
         ...prev,
@@ -697,11 +1111,7 @@ function CopaManagerApp() {
         }}
         onResumeLocalSeason={() => {
           setFlowStage('SEASON');
-          setSubView(
-            activeRoom.auction.isOpen && !activeRoom.auction.finalized
-              ? 'LEILAO'
-              : 'NONE'
-          );
+          setSubView(!activeRoom.auction.finalized ? 'LEILAO' : 'NONE');
         }}
         onAdminSavedLocal={(next) =>
           setState((prev) => ({ ...prev, adminSettings: next }))
@@ -718,8 +1128,16 @@ function CopaManagerApp() {
         selectedSession={selectedSession}
         isAdmin={isAdmin}
         onBackToLobby={() => setFlowStage('LOBBY')}
-        onComplete={(profile, identity, startAuctionNow) => {
-          const baseRooms = createInitialRooms(identity, profile);
+        onComplete={(profile, identity) => {
+          const roomBudgetM = selectedSession?.startingBudgetM ?? 500;
+          const roomTeamSize =
+            selectedSession?.teamSize ?? selectedSession?.remoteRoom?.teamSize ?? 11;
+          const baseRooms = createInitialRooms(
+            identity,
+            profile,
+            roomBudgetM,
+            roomTeamSize
+          );
 
           let chosenRooms = baseRooms;
           let chosenActiveId = baseRooms[0].id;
@@ -759,6 +1177,8 @@ function CopaManagerApp() {
                 userProfile: profile,
                 includeUser: true,
                 maxClubs: selectedSession.remoteRoom?.maxPlayers ?? 12,
+                startingBudgetM: roomBudgetM,
+                teamSize: roomTeamSize,
               });
               customRoom.inviteCode = selectedSession.remoteRoom?.inviteCode;
               customRoom.isMultiplayerFriendRoom = Boolean(selectedSession.remoteRoom);
@@ -783,10 +1203,7 @@ function CopaManagerApp() {
                 primaryColor: identity.crest.primaryColor,
                 readyForAuction: true,
               });
-              if (
-                startAuctionNow &&
-                selectedSession.remoteRoom.hostUid === firebaseUser.uid
-              ) {
+              if (selectedSession.remoteRoom.hostUid === firebaseUser.uid) {
                 void updateRemoteRoomStatus(
                   selectedSession.remoteRoom.roomId,
                   'AUCTION'
@@ -813,7 +1230,7 @@ function CopaManagerApp() {
           }));
           setFlowStage('SEASON');
           setActiveTab('INICIO');
-          setSubView(startAuctionNow ? 'LEILAO' : 'NONE');
+          setSubView('LEILAO');
         }}
       />
     );
@@ -855,19 +1272,44 @@ function CopaManagerApp() {
       )
     : undefined;
 
+  const isAuctionLocked = !activeRoom.auction.finalized;
+  const isBrasileiraoFinished = activeRoom.status === 'FINISHED';
+  const userQualifiedForLibertadores =
+    state.libertadores.active &&
+    state.libertadores.groups.some((g) => g.entries.some((e) => e.isUser));
+  const finishedStandings = isBrasileiraoFinished
+    ? getSortedStandings(activeRoom.clubs)
+    : [];
+  const finishedUserPos =
+    finishedStandings.findIndex((c) => c.id === userClub.id) + 1;
+  const finishedChampion = finishedStandings[0];
+
   const navigateMain = (tab: MainTab) => {
+    if (isAuctionLocked) {
+      setSubView('LEILAO');
+      setMoreOpen(false);
+      return;
+    }
     setActiveTab(tab);
     setSubView('NONE');
     setMoreOpen(false);
   };
 
   const openSubView = (view: SubView) => {
+    if (view === 'ADMIN_DONO' && !isAdmin) {
+      return;
+    }
+    if (isAuctionLocked && view !== 'LEILAO') {
+      setSubView('LEILAO');
+      setMoreOpen(false);
+      return;
+    }
     setSubView(view);
     setMoreOpen(false);
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F7F6] text-slate-900 pb-24 lg:pb-10">
+    <div className={`min-h-screen bg-[#F5F7F6] text-slate-900 ${isAuctionLocked ? 'pb-10' : 'pb-24 lg:pb-10'}`}>
       <MoneyRainOverlay active={Boolean(rainLabel)} label={rainLabel || undefined} />
 
       {/* Top App Bar (3-zone contract on desktop, clean bar on mobile) */}
@@ -884,71 +1326,82 @@ function CopaManagerApp() {
             </span>
           </button>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-slate-600">
-            <button
-              type="button"
-              onClick={() => navigateMain('INICIO')}
-              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                subView === 'NONE' && activeTab === 'INICIO'
-                  ? 'text-emerald-700 font-bold'
-                  : ''
-              }`}
-            >
-              Início
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateMain('MEU_TIME')}
-              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                subView === 'NONE' && activeTab === 'MEU_TIME'
-                  ? 'text-emerald-700 font-bold'
-                  : ''
-              }`}
-            >
-              Meu Time
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateMain('JOGOS')}
-              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                subView === 'NONE' && activeTab === 'JOGOS'
-                  ? 'text-emerald-700 font-bold'
-                  : ''
-              }`}
-            >
-              Jogos
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateMain('TABELA')}
-              className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
-                subView === 'NONE' && activeTab === 'TABELA'
-                  ? 'text-emerald-700 font-bold'
-                  : ''
-              }`}
-            >
-              Tabela
-            </button>
-            <button
-              type="button"
-              onClick={() => setMoreOpen(true)}
-              className="hover:text-slate-900 whitespace-nowrap shrink-0"
-            >
-              Mais
-            </button>
-          </nav>
+          {isAuctionLocked ? (
+            <div className="hidden lg:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-800">
+              <Gavel className="w-3.5 h-3.5 text-amber-600" />
+              Leilão Obrigatório de Jogadores em Andamento
+            </div>
+          ) : (
+            <nav className="hidden lg:flex items-center gap-6 text-sm font-semibold text-slate-600">
+              <button
+                type="button"
+                onClick={() => navigateMain('INICIO')}
+                className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
+                  subView === 'NONE' && activeTab === 'INICIO'
+                    ? 'text-emerald-700 font-bold'
+                    : ''
+                }`}
+              >
+                {isBrasileiraoFinished && userQualifiedForLibertadores
+                  ? 'Libertadores'
+                  : 'Início'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateMain('MEU_TIME')}
+                className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
+                  subView === 'NONE' && activeTab === 'MEU_TIME'
+                    ? 'text-emerald-700 font-bold'
+                    : ''
+                }`}
+              >
+                Meu Time
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateMain('JOGOS')}
+                className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
+                  subView === 'NONE' && activeTab === 'JOGOS'
+                    ? 'text-emerald-700 font-bold'
+                    : ''
+                }`}
+              >
+                Jogos
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateMain('TABELA')}
+                className={`hover:text-slate-900 whitespace-nowrap shrink-0 ${
+                  subView === 'NONE' && activeTab === 'TABELA'
+                    ? 'text-emerald-700 font-bold'
+                    : ''
+                }`}
+              >
+                Tabela
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(true)}
+                className="hover:text-slate-900 whitespace-nowrap shrink-0"
+              >
+                Mais
+              </button>
+            </nav>
+          )}
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setFlowStage('LOBBY')}
-              className="hidden sm:inline-flex px-3 py-1.5 rounded-full border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+              className="inline-flex px-3 py-1.5 rounded-full border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
             >
               Salas & Prêmios
             </button>
             <button
               type="button"
-              onClick={() => openSubView('MERCADO')}
+              onClick={() => {
+                if (!isAuctionLocked) openSubView('MERCADO');
+              }}
               className="px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-xs font-extrabold tabular-nums hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0"
             >
               {formatMoneyM(userClub.budgetM)}
@@ -956,7 +1409,8 @@ function CopaManagerApp() {
           </div>
         </div>
 
-        {activeRoom.matchAlertActive &&
+        {!isAuctionLocked &&
+          activeRoom.matchAlertActive &&
           nextUserFixture &&
           nextUserFixture.status !== 'FINISHED' &&
           subView !== 'PARTIDA_25D' && (
@@ -979,7 +1433,15 @@ function CopaManagerApp() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5">
-        {subView === 'PARTIDA_25D' && liveFixture && liveHome && liveAway ? (
+        {isAuctionLocked ? (
+          <AuctionView
+            room={activeRoom}
+            userClub={userClub}
+            onUpdateRoom={updateActiveRoom}
+            onFinalizeAuction={handleFinalizeAuction}
+            onBack={() => setSubView('NONE')}
+          />
+        ) : subView === 'PARTIDA_25D' && liveFixture && liveHome && liveAway ? (
           <Match25DView
             fixture={liveFixture}
             homeClub={liveHome}
@@ -992,7 +1454,11 @@ function CopaManagerApp() {
             onFinishMatch={handleFinish25DMatch}
             onExitWithoutSave={() => {
               const wasLib = Boolean(liveLibMatchId);
-              setSubView(wasLib ? 'LIBERTADORES' : 'NONE');
+              setSubView(
+                wasLib && !(isBrasileiraoFinished && userQualifiedForLibertadores)
+                  ? 'LIBERTADORES'
+                  : 'NONE'
+              );
               setLiveFixtureId(null);
               setLiveLibMatchId(null);
             }}
@@ -1002,6 +1468,7 @@ function CopaManagerApp() {
             room={activeRoom}
             userClub={userClub}
             onBuyListing={handleBuyMarketListing}
+            onCancelListing={handleCancelMarketListing}
             onBack={() => setSubView('NONE')}
           />
         ) : subView === 'LEILAO' ? (
@@ -1015,6 +1482,7 @@ function CopaManagerApp() {
         ) : subView === 'LIBERTADORES' ? (
           <LibertadoresView
             libertadores={state.libertadores}
+            userQualified={userQualifiedForLibertadores}
             onGenerateFromRooms={handleGenerateLibertadores}
             onSimulateGroups={handleSimulateLibGroups}
             onAdvanceKnockout={handleAdvanceLibKnockout}
@@ -1034,8 +1502,9 @@ function CopaManagerApp() {
             userClubIdentity={state.userClubIdentity}
             userProfile={state.userProfile}
             onSelectRoom={(id) => {
+              const target = state.rooms.find((r) => r.id === id);
               setState((prev) => ({ ...prev, activeRoomId: id }));
-              setSubView('NONE');
+              setSubView(target && !target.auction.finalized ? 'LEILAO' : 'NONE');
               setActiveTab('INICIO');
             }}
             onCreateRoom={(newRoom) => {
@@ -1071,7 +1540,7 @@ function CopaManagerApp() {
             onAddUserToRoom={handleAddUserToRoom}
             onResetCycle={() => {
               const fresh = createFreshState(
-                state.userProfile,
+                { ...state.userProfile, isOwner: isAdmin, email: undefined },
                 state.userClubIdentity,
                 true
               );
@@ -1081,6 +1550,61 @@ function CopaManagerApp() {
             }}
             onBack={() => setSubView('NONE')}
           />
+        ) : activeTab === 'INICIO' && isBrasileiraoFinished ? (
+          userQualifiedForLibertadores ? (
+            <LibertadoresView
+              libertadores={state.libertadores}
+              userQualified
+              isMainLayout
+              onGenerateFromRooms={handleGenerateLibertadores}
+              onSimulateGroups={handleSimulateLibGroups}
+              onAdvanceKnockout={handleAdvanceLibKnockout}
+              onPlayKnockoutMatch={handleOpenLibMatch}
+              onBack={() => setSubView('NONE')}
+            />
+          ) : (
+            <div className="space-y-5">
+              <section className="rounded-3xl bg-slate-900 text-white p-6 sm:p-8 border border-slate-800 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                      Temporada da Sala Encerrada · {activeRoom.name}
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold">
+                      Você terminou em {finishedUserPos}º lugar (fora do G-4)
+                    </h2>
+                    <p className="text-sm text-slate-300">
+                      Apenas os 4 melhores colocados de cada sala avançam diretamente para a Copa Libertadores.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-white/10 px-4 py-3 text-right">
+                    <p className="text-xs text-slate-300">Campeão da Sala</p>
+                    <p className="text-base font-extrabold text-amber-300">
+                      {finishedChampion?.identity.shortName ?? 'Campeão'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => openSubView('LIBERTADORES')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm inline-flex items-center gap-2 whitespace-nowrap"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    Acompanhar Libertadores (6 Grupos)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFlowStage('LOBBY')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl border border-white/20 hover:bg-white/10 text-white font-bold text-sm whitespace-nowrap"
+                  >
+                    Ir para Lobby / Nova Temporada
+                  </button>
+                </div>
+              </section>
+            </div>
+          )
         ) : activeTab === 'INICIO' ? (
           <HomeView
             room={activeRoom}
@@ -1088,26 +1612,56 @@ function CopaManagerApp() {
             nextFixture={nextUserFixture}
             countdownSeconds={countdownSeconds}
             adminSettings={state.adminSettings}
-            onNavigateTab={navigateMain}
+            onNavigateTab={(tab) => {
+              setMatchesInitialFilter('ATUAL');
+              navigateMain(tab);
+            }}
+            onOpenFutureMatches={() => {
+              setMatchesInitialFilter('FUTUROS');
+              navigateMain('JOGOS');
+            }}
             onOpenSubView={openSubView}
             onPlayMatch={handleOpenMatch}
+            onAdvanceRound={handleAdvanceRound}
             onTriggerPrizeCelebration={() =>
               triggerMoneyRain(
                 `Prêmio do Ciclo: ${state.adminSettings.prizeButtonValueText}!`
               )
             }
+            onClaimMission={handleClaimMission}
+            onApplyCounterTactics={(patch) => {
+              updateUserClub((c) => ({
+                ...c,
+                tactics: { ...c.tactics, ...patch },
+              }));
+            }}
           />
         ) : activeTab === 'MEU_TIME' ? (
           <SquadTacticsView
             club={userClub}
+            allClubs={activeRoom.clubs}
+            marketListings={activeRoom.marketListings}
+            nextOpponent={
+              nextUserFixture
+                ? activeRoom.clubs.find(
+                    (c) =>
+                      c.id ===
+                      (nextUserFixture.homeClubId === userClub.id
+                        ? nextUserFixture.awayClubId
+                        : nextUserFixture.homeClubId)
+                  )
+                : undefined
+            }
             onUpdateClub={updateUserClub}
             onListPlayerForSale={handleSellPlayerToMarket}
+            onCancelMarketListing={handleCancelMarketListing}
           />
         ) : activeTab === 'JOGOS' ? (
           <MatchesView
             room={activeRoom}
             userClub={userClub}
             countdownSeconds={countdownSeconds}
+            initialFilter={matchesInitialFilter}
             onAdvanceRound={handleAdvanceRound}
             onSimulateToEnd={handleSimulateToEnd}
             onPlayMatch={handleOpenMatch}
@@ -1125,47 +1679,59 @@ function CopaManagerApp() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90">
-        <div className="grid grid-cols-5 h-16 items-center">
-          {(
-            [
-              { id: 'INICIO', label: 'Início', Icon: Home },
-              { id: 'MEU_TIME', label: 'Meu Time', Icon: Users },
-              { id: 'JOGOS', label: 'Jogos', Icon: Calendar },
-              { id: 'TABELA', label: 'Tabela', Icon: Table2 },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = subView === 'NONE' && activeTab === id && !moreOpen;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => navigateMain(id)}
-                className={`flex flex-col items-center justify-center h-full transition-colors ${
-                  active ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[11px] font-semibold mt-1">{label}</span>
-              </button>
-            );
-          })}
+      {/* Mobile Bottom Tab Bar (hidden while mandatory auction is locked) */}
+      {!isAuctionLocked && (
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90">
+          <div className="grid grid-cols-5 h-16 items-center">
+            {(
+              [
+                {
+                  id: 'INICIO',
+                  label:
+                    isBrasileiraoFinished && userQualifiedForLibertadores
+                      ? 'Liberta'
+                      : 'Início',
+                  Icon:
+                    isBrasileiraoFinished && userQualifiedForLibertadores
+                      ? Trophy
+                      : Home,
+                },
+                { id: 'MEU_TIME', label: 'Meu Time', Icon: Users },
+                { id: 'JOGOS', label: 'Jogos', Icon: Calendar },
+                { id: 'TABELA', label: 'Tabela', Icon: Table2 },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = subView === 'NONE' && activeTab === id && !moreOpen;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => navigateMain(id)}
+                  className={`flex flex-col items-center justify-center h-full transition-colors ${
+                    active ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[11px] font-semibold mt-1">{label}</span>
+                </button>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            className={`flex flex-col items-center justify-center h-full transition-colors ${
-              moreOpen || subView !== 'NONE'
-                ? 'text-emerald-700'
-                : 'text-slate-500 hover:text-slate-900'
-            }`}
-          >
-            <Menu className="w-5 h-5" />
-            <span className="text-[11px] font-semibold mt-1">Mais</span>
-          </button>
-        </div>
-      </nav>
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              className={`flex flex-col items-center justify-center h-full transition-colors ${
+                moreOpen || subView !== 'NONE'
+                  ? 'text-emerald-700'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Menu className="w-5 h-5" />
+              <span className="text-[11px] font-semibold mt-1">Mais</span>
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* "Mais Opções" Bottom Sheet / Modal */}
       {moreOpen && (
@@ -1208,7 +1774,7 @@ function CopaManagerApp() {
               >
                 <Gavel className="w-5 h-5 text-emerald-700 shrink-0" />
                 <span className="text-sm font-bold text-slate-900">
-                  Leilão de Elencos e Cartinhas
+                  Leilão de Jogadores
                 </span>
               </button>
 
@@ -1288,7 +1854,7 @@ function CopaManagerApp() {
             </div>
 
             <p className="text-center text-xs text-slate-400 pt-1">
-              Técnico: {state.userProfile.name} · Código {state.userProfile.userCode}
+              Clube: {userClub.identity.shortName} · Código {state.userProfile.userCode}
             </p>
           </div>
         </div>

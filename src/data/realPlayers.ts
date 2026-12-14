@@ -110,11 +110,11 @@ export interface FormationSlot {
 export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   '4-3-3 Ofensivo': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'LE', accepted: ['LE', 'LD', 'ZAG'], x: 16, y: 70 },
-    { label: 'ZAG', accepted: ['ZAG', 'VOL'], x: 38, y: 73 },
-    { label: 'ZAG', accepted: ['ZAG', 'VOL'], x: 62, y: 73 },
-    { label: 'LD', accepted: ['LD', 'LE', 'ZAG'], x: 84, y: 70 },
-    { label: 'VOL', accepted: ['VOL', 'MC', 'ZAG'], x: 50, y: 56 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 16, y: 70 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 38, y: 73 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 62, y: 73 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 84, y: 70 },
+    { label: 'VOL', accepted: ['VOL', 'MC'], x: 50, y: 56 },
     { label: 'MEI', accepted: ['MEI', 'MC', 'VOL'], x: 30, y: 45 },
     { label: 'MC', accepted: ['MC', 'MEI', 'VOL'], x: 70, y: 45 },
     { label: 'PE', accepted: ['PE', 'ATA', 'MEI'], x: 20, y: 24 },
@@ -123,10 +123,10 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   ],
   '4-4-2 Clássico': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'LE', accepted: ['LE', 'ZAG'], x: 16, y: 71 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 16, y: 71 },
     { label: 'ZAG', accepted: ['ZAG'], x: 38, y: 74 },
     { label: 'ZAG', accepted: ['ZAG'], x: 62, y: 74 },
-    { label: 'LD', accepted: ['LD', 'ZAG'], x: 84, y: 71 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 84, y: 71 },
     { label: 'PE', accepted: ['PE', 'MEI', 'LE'], x: 18, y: 46 },
     { label: 'VOL', accepted: ['VOL', 'MC'], x: 39, y: 51 },
     { label: 'MC', accepted: ['MC', 'MEI', 'VOL'], x: 61, y: 51 },
@@ -136,22 +136,22 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   ],
   '4-2-3-1': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'LE', accepted: ['LE', 'ZAG'], x: 16, y: 71 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 16, y: 71 },
     { label: 'ZAG', accepted: ['ZAG'], x: 38, y: 74 },
     { label: 'ZAG', accepted: ['ZAG'], x: 62, y: 74 },
-    { label: 'LD', accepted: ['LD', 'ZAG'], x: 84, y: 71 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 84, y: 71 },
     { label: 'VOL', accepted: ['VOL', 'MC'], x: 37, y: 56 },
     { label: 'MC', accepted: ['MC', 'VOL'], x: 63, y: 56 },
     { label: 'PE', accepted: ['PE', 'MEI'], x: 20, y: 36 },
     { label: 'MEI', accepted: ['MEI', 'MC'], x: 50, y: 36 },
     { label: 'PD', accepted: ['PD', 'MEI'], x: 80, y: 36 },
-    { label: 'ATA', accepted: ['ATA'], x: 50, y: 17 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'PD'], x: 50, y: 17 },
   ],
   '3-5-2': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'ZAG', accepted: ['ZAG', 'LE'], x: 24, y: 72 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 24, y: 72 },
     { label: 'ZAG', accepted: ['ZAG'], x: 50, y: 74 },
-    { label: 'ZAG', accepted: ['ZAG', 'LD'], x: 76, y: 72 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 76, y: 72 },
     { label: 'LE', accepted: ['LE', 'PE'], x: 14, y: 47 },
     { label: 'VOL', accepted: ['VOL', 'MC'], x: 36, y: 53 },
     { label: 'MEI', accepted: ['MEI', 'MC'], x: 50, y: 40 },
@@ -162,11 +162,11 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   ],
   '5-3-2': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'LE', accepted: ['LE', 'ZAG'], x: 13, y: 67 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 13, y: 67 },
     { label: 'ZAG', accepted: ['ZAG'], x: 32, y: 74 },
     { label: 'ZAG', accepted: ['ZAG'], x: 50, y: 75 },
     { label: 'ZAG', accepted: ['ZAG'], x: 68, y: 74 },
-    { label: 'LD', accepted: ['LD', 'ZAG'], x: 87, y: 67 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 87, y: 67 },
     { label: 'VOL', accepted: ['VOL', 'MC'], x: 32, y: 49 },
     { label: 'MEI', accepted: ['MEI', 'MC'], x: 50, y: 45 },
     { label: 'MC', accepted: ['MC', 'VOL'], x: 68, y: 49 },
@@ -175,22 +175,79 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   ],
   '4-1-4-1': [
     { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
-    { label: 'LE', accepted: ['LE', 'ZAG'], x: 16, y: 71 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 16, y: 71 },
     { label: 'ZAG', accepted: ['ZAG'], x: 38, y: 74 },
     { label: 'ZAG', accepted: ['ZAG'], x: 62, y: 74 },
-    { label: 'LD', accepted: ['LD', 'ZAG'], x: 84, y: 71 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 84, y: 71 },
     { label: 'VOL', accepted: ['VOL', 'MC'], x: 50, y: 58 },
     { label: 'PE', accepted: ['PE', 'MEI'], x: 17, y: 38 },
     { label: 'MC', accepted: ['MC', 'MEI'], x: 39, y: 42 },
     { label: 'MEI', accepted: ['MEI', 'MC'], x: 61, y: 42 },
     { label: 'PD', accepted: ['PD', 'MEI'], x: 83, y: 38 },
-    { label: 'ATA', accepted: ['ATA'], x: 50, y: 17 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'PD'], x: 50, y: 17 },
+  ],
+  '2-1-1 (4+1)': [
+    { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 30, y: 69 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 70, y: 69 },
+    { label: 'MEI', accepted: ['MEI', 'MC', 'VOL', 'PE', 'PD'], x: 50, y: 45 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'PD', 'MEI'], x: 50, y: 20 },
+  ],
+  '1-2-1 (4+1)': [
+    { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 50, y: 71 },
+    { label: 'PE', accepted: ['PE', 'LE', 'MEI', 'MC', 'VOL'], x: 22, y: 46 },
+    { label: 'PD', accepted: ['PD', 'LD', 'MEI', 'MC', 'VOL'], x: 78, y: 46 },
+    { label: 'ATA', accepted: ['ATA', 'MEI', 'PE', 'PD'], x: 50, y: 19 },
+  ],
+  '2-2 (4+1)': [
+    { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 30, y: 68 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 70, y: 68 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'PD', 'MEI'], x: 32, y: 25 },
+    { label: 'ATA', accepted: ['ATA', 'PD', 'PE', 'MEI'], x: 68, y: 25 },
+  ],
+  '1-1-2 (4+1)': [
+    { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 50, y: 72 },
+    { label: 'MC', accepted: ['MC', 'MEI', 'VOL'], x: 50, y: 50 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'MEI'], x: 31, y: 22 },
+    { label: 'ATA', accepted: ['ATA', 'PD', 'MEI'], x: 69, y: 22 },
+  ],
+  '3-1 (4+1)': [
+    { label: 'GOL', accepted: ['GOL'], x: 50, y: 88 },
+    { label: 'LE', accepted: ['LE', 'LD'], x: 20, y: 66 },
+    { label: 'ZAG', accepted: ['ZAG'], x: 50, y: 72 },
+    { label: 'LD', accepted: ['LD', 'LE'], x: 80, y: 66 },
+    { label: 'ATA', accepted: ['ATA', 'PE', 'PD', 'MEI'], x: 50, y: 22 },
   ],
 };
+
+export const FORMATIONS_11V11: FormationId[] = [
+  '4-3-3 Ofensivo',
+  '4-4-2 Clássico',
+  '4-2-3-1',
+  '3-5-2',
+  '5-3-2',
+  '4-1-4-1',
+];
+
+export const FORMATIONS_5V5: FormationId[] = [
+  '2-1-1 (4+1)',
+  '1-2-1 (4+1)',
+  '2-2 (4+1)',
+  '1-1-2 (4+1)',
+  '3-1 (4+1)',
+];
+
+export function getFormationsForTeamSize(teamSize: 5 | 11 = 11): FormationId[] {
+  return teamSize === 5 ? FORMATIONS_5V5 : FORMATIONS_11V11;
+}
 
 interface RawPlayerSeed {
   name: string;
   pos: Position;
+  alt?: Position[];
   ovr: number;
   age: number;
   nat: string;
@@ -204,7 +261,7 @@ export interface RealClubSeed {
   players: RawPlayerSeed[];
 }
 
-function buildPlayerFromSeed(
+export function buildPlayerFromSeed(
   seed: RawPlayerSeed,
   clubName: string,
   clubCode: string,
@@ -230,6 +287,7 @@ function buildPlayerFromSeed(
     realClubCode: clubCode,
     competition,
     position: seed.pos,
+    secondaryPositions: seed.alt?.filter((p) => p !== seed.pos && p !== 'GOL' && p !== 'ZAG'),
     ovr: base,
     age: seed.age,
     energy: 100,
@@ -267,15 +325,15 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Alex Sandro', pos: 'LE', ovr: 80, age: 33, nat: 'BRA', num: 26 },
       { name: 'Ayrton Lucas', pos: 'LE', ovr: 79, age: 27, nat: 'BRA', num: 6 },
       { name: 'Erick Pulgar', pos: 'VOL', ovr: 81, age: 30, nat: 'CHI', num: 5 },
-      { name: 'Gerson', pos: 'MC', ovr: 85, age: 27, nat: 'BRA', num: 8 },
-      { name: 'Nicolás de la Cruz', pos: 'MC', ovr: 83, age: 27, nat: 'URU', num: 18 },
-      { name: 'Giorgian de Arrascaeta', pos: 'MEI', ovr: 86, age: 30, nat: 'URU', num: 14 },
-      { name: 'Luiz Araújo', pos: 'PD', ovr: 80, age: 28, nat: 'BRA', num: 7 },
-      { name: 'Gonzalo Plata', pos: 'PD', ovr: 79, age: 24, nat: 'EQU', num: 45 },
-      { name: 'Bruno Henrique', pos: 'PE', ovr: 81, age: 33, nat: 'BRA', num: 27 },
-      { name: 'Everton Cebolinha', pos: 'PE', ovr: 80, age: 28, nat: 'BRA', num: 11 },
+      { name: 'Gerson', pos: 'MC', alt: ['MEI', 'VOL', 'PD'], ovr: 85, age: 27, nat: 'BRA', num: 8 },
+      { name: 'Nicolás de la Cruz', pos: 'MC', alt: ['MEI', 'VOL'], ovr: 83, age: 27, nat: 'URU', num: 18 },
+      { name: 'Giorgian de Arrascaeta', pos: 'MEI', alt: ['PE', 'ATA'], ovr: 86, age: 30, nat: 'URU', num: 14 },
+      { name: 'Luiz Araújo', pos: 'PD', alt: ['PE', 'MEI'], ovr: 80, age: 28, nat: 'BRA', num: 7 },
+      { name: 'Gonzalo Plata', pos: 'PD', alt: ['PE', 'MEI'], ovr: 79, age: 24, nat: 'EQU', num: 45 },
+      { name: 'Bruno Henrique', pos: 'PE', alt: ['ATA', 'PD'], ovr: 81, age: 33, nat: 'BRA', num: 27 },
+      { name: 'Everton Cebolinha', pos: 'PE', alt: ['PD'], ovr: 80, age: 28, nat: 'BRA', num: 11 },
       { name: 'Pedro', pos: 'ATA', ovr: 86, age: 27, nat: 'BRA', num: 9 },
-      { name: 'Michael', pos: 'PE', ovr: 78, age: 28, nat: 'BRA', num: 30 },
+      { name: 'Michael', pos: 'PE', alt: ['PD', 'ATA'], ovr: 78, age: 28, nat: 'BRA', num: 30 },
     ],
   },
   {
@@ -292,15 +350,15 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Joaquín Piquerez', pos: 'LE', ovr: 82, age: 26, nat: 'URU', num: 22 },
       { name: 'Caio Paulista', pos: 'LE', ovr: 76, age: 26, nat: 'BRA', num: 16 },
       { name: 'Aníbal Moreno', pos: 'VOL', ovr: 82, age: 25, nat: 'ARG', num: 5 },
-      { name: 'Richard Ríos', pos: 'MC', ovr: 82, age: 24, nat: 'COL', num: 27 },
-      { name: 'Zé Rafael', pos: 'MC', ovr: 80, age: 31, nat: 'BRA', num: 8 },
-      { name: 'Raphael Veiga', pos: 'MEI', ovr: 85, age: 29, nat: 'BRA', num: 23 },
-      { name: 'Maurício', pos: 'MEI', ovr: 80, age: 23, nat: 'BRA', num: 18 },
-      { name: 'Estêvão', pos: 'PD', ovr: 84, age: 17, nat: 'BRA', num: 41 },
-      { name: 'Felipe Anderson', pos: 'PE', ovr: 81, age: 31, nat: 'BRA', num: 9 },
-      { name: 'Facundo Torres', pos: 'PD', ovr: 80, age: 24, nat: 'URU', num: 17 },
+      { name: 'Richard Ríos', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 82, age: 24, nat: 'COL', num: 27 },
+      { name: 'Zé Rafael', pos: 'MC', alt: ['VOL'], ovr: 80, age: 31, nat: 'BRA', num: 8 },
+      { name: 'Raphael Veiga', pos: 'MEI', alt: ['PD', 'ATA'], ovr: 85, age: 29, nat: 'BRA', num: 23 },
+      { name: 'Maurício', pos: 'MEI', alt: ['PD', 'PE'], ovr: 80, age: 23, nat: 'BRA', num: 18 },
+      { name: 'Estêvão', pos: 'PD', alt: ['MEI', 'PE'], ovr: 84, age: 17, nat: 'BRA', num: 41 },
+      { name: 'Felipe Anderson', pos: 'PE', alt: ['PD', 'MEI'], ovr: 81, age: 31, nat: 'BRA', num: 9 },
+      { name: 'Facundo Torres', pos: 'PD', alt: ['PE', 'MEI'], ovr: 80, age: 24, nat: 'URU', num: 17 },
       { name: 'Flaco López', pos: 'ATA', ovr: 81, age: 24, nat: 'ARG', num: 42 },
-      { name: 'Paulinho', pos: 'ATA', ovr: 83, age: 24, nat: 'BRA', num: 10 },
+      { name: 'Paulinho', pos: 'ATA', alt: ['PE', 'PD'], ovr: 83, age: 24, nat: 'BRA', num: 10 },
     ],
   },
   {
@@ -319,11 +377,11 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Gregore', pos: 'VOL', ovr: 81, age: 30, nat: 'BRA', num: 26 },
       { name: 'Marlon Freitas', pos: 'MC', ovr: 82, age: 29, nat: 'BRA', num: 17 },
       { name: 'Danilo Barbosa', pos: 'VOL', ovr: 77, age: 28, nat: 'BRA', num: 5 },
-      { name: 'Savarino', pos: 'MEI', ovr: 83, age: 28, nat: 'VEN', num: 10 },
-      { name: 'Eduardo', pos: 'MEI', ovr: 79, age: 35, nat: 'BRA', num: 33 },
-      { name: 'Luiz Henrique', pos: 'PD', ovr: 84, age: 23, nat: 'BRA', num: 7 },
-      { name: 'Matheus Martins', pos: 'PE', ovr: 78, age: 21, nat: 'BRA', num: 37 },
-      { name: 'Santi Rodríguez', pos: 'MEI', ovr: 80, age: 24, nat: 'URU', num: 23 },
+      { name: 'Savarino', pos: 'MEI', alt: ['PE', 'PD', 'ATA'], ovr: 83, age: 28, nat: 'VEN', num: 10 },
+      { name: 'Eduardo', pos: 'MEI', alt: ['MC'], ovr: 79, age: 35, nat: 'BRA', num: 33 },
+      { name: 'Luiz Henrique', pos: 'PD', alt: ['PE', 'ATA'], ovr: 84, age: 23, nat: 'BRA', num: 7 },
+      { name: 'Matheus Martins', pos: 'PE', alt: ['PD'], ovr: 78, age: 21, nat: 'BRA', num: 37 },
+      { name: 'Santi Rodríguez', pos: 'MEI', alt: ['PE'], ovr: 80, age: 24, nat: 'URU', num: 23 },
       { name: 'Igor Jesus', pos: 'ATA', ovr: 83, age: 23, nat: 'BRA', num: 99 },
       { name: 'Tiquinho Soares', pos: 'ATA', ovr: 79, age: 33, nat: 'BRA', num: 9 },
     ],
@@ -340,16 +398,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Rodrigo Battaglia', pos: 'ZAG', ovr: 80, age: 33, nat: 'ARG', num: 21 },
       { name: 'Bruno Fuchs', pos: 'ZAG', ovr: 77, age: 25, nat: 'BRA', num: 3 },
       { name: 'Guilherme Arana', pos: 'LE', ovr: 83, age: 27, nat: 'BRA', num: 13 },
-      { name: 'Rubens', pos: 'LE', ovr: 76, age: 23, nat: 'BRA', num: 44 },
-      { name: 'Alan Franco', pos: 'VOL', ovr: 80, age: 26, nat: 'EQU', num: 23 },
-      { name: 'Fausto Vera', pos: 'MC', ovr: 78, age: 24, nat: 'ARG', num: 18 },
+      { name: 'Rubens', pos: 'LE', alt: ['MC', 'PE'], ovr: 76, age: 23, nat: 'BRA', num: 44 },
+      { name: 'Alan Franco', pos: 'VOL', alt: ['MC'], ovr: 80, age: 26, nat: 'EQU', num: 23 },
+      { name: 'Fausto Vera', pos: 'MC', alt: ['VOL'], ovr: 78, age: 24, nat: 'ARG', num: 18 },
       { name: 'Otávio', pos: 'VOL', ovr: 78, age: 30, nat: 'BRA', num: 5 },
-      { name: 'Gustavo Scarpa', pos: 'MEI', ovr: 83, age: 30, nat: 'BRA', num: 6 },
-      { name: 'Igor Gomes', pos: 'MEI', ovr: 77, age: 25, nat: 'BRA', num: 17 },
-      { name: 'Alisson', pos: 'PD', ovr: 77, age: 19, nat: 'BRA', num: 45 },
-      { name: 'Bernard', pos: 'PE', ovr: 78, age: 32, nat: 'BRA', num: 20 },
-      { name: 'Rony', pos: 'PE', ovr: 79, age: 29, nat: 'BRA', num: 33 },
-      { name: 'Hulk', pos: 'ATA', ovr: 85, age: 38, nat: 'BRA', num: 7 },
+      { name: 'Gustavo Scarpa', pos: 'MEI', alt: ['PD', 'PE'], ovr: 83, age: 30, nat: 'BRA', num: 6 },
+      { name: 'Igor Gomes', pos: 'MEI', alt: ['MC'], ovr: 77, age: 25, nat: 'BRA', num: 17 },
+      { name: 'Alisson', pos: 'PD', alt: ['MEI'], ovr: 77, age: 19, nat: 'BRA', num: 45 },
+      { name: 'Bernard', pos: 'PE', alt: ['MEI'], ovr: 78, age: 32, nat: 'BRA', num: 20 },
+      { name: 'Rony', pos: 'PE', alt: ['ATA', 'PD'], ovr: 79, age: 29, nat: 'BRA', num: 33 },
+      { name: 'Hulk', pos: 'ATA', alt: ['PD', 'MEI'], ovr: 85, age: 38, nat: 'BRA', num: 7 },
       { name: 'Deyverson', pos: 'ATA', ovr: 78, age: 33, nat: 'BRA', num: 9 },
     ],
   },
@@ -366,16 +424,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Sabino', pos: 'ZAG', ovr: 77, age: 28, nat: 'BRA', num: 35 },
       { name: 'Enzo Díaz', pos: 'LE', ovr: 78, age: 29, nat: 'ARG', num: 13 },
       { name: 'Wendell', pos: 'LE', ovr: 79, age: 31, nat: 'BRA', num: 18 },
-      { name: 'Pablo Maia', pos: 'VOL', ovr: 81, age: 22, nat: 'BRA', num: 29 },
-      { name: 'Alisson', pos: 'MC', ovr: 81, age: 31, nat: 'BRA', num: 25 },
+      { name: 'Pablo Maia', pos: 'VOL', alt: ['MC'], ovr: 81, age: 22, nat: 'BRA', num: 29 },
+      { name: 'Alisson', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 81, age: 31, nat: 'BRA', num: 25 },
       { name: 'Luiz Gustavo', pos: 'VOL', ovr: 78, age: 37, nat: 'BRA', num: 16 },
-      { name: 'Oscar', pos: 'MEI', ovr: 83, age: 33, nat: 'BRA', num: 8 },
-      { name: 'Luciano', pos: 'MEI', ovr: 81, age: 31, nat: 'BRA', num: 10 },
-      { name: 'Lucas Moura', pos: 'PD', ovr: 84, age: 32, nat: 'BRA', num: 7 },
-      { name: 'Ferreirinha', pos: 'PE', ovr: 79, age: 26, nat: 'BRA', num: 47 },
-      { name: 'Erick', pos: 'PD', ovr: 76, age: 26, nat: 'BRA', num: 33 },
+      { name: 'Oscar', pos: 'MEI', alt: ['PE', 'MC'], ovr: 83, age: 33, nat: 'BRA', num: 8 },
+      { name: 'Luciano', pos: 'MEI', alt: ['ATA', 'PD'], ovr: 81, age: 31, nat: 'BRA', num: 10 },
+      { name: 'Lucas Moura', pos: 'PD', alt: ['MEI', 'ATA', 'PE'], ovr: 84, age: 32, nat: 'BRA', num: 7 },
+      { name: 'Ferreirinha', pos: 'PE', alt: ['PD'], ovr: 79, age: 26, nat: 'BRA', num: 47 },
+      { name: 'Erick', pos: 'PD', alt: ['PE'], ovr: 76, age: 26, nat: 'BRA', num: 33 },
       { name: 'Jonathan Calleri', pos: 'ATA', ovr: 82, age: 31, nat: 'ARG', num: 9 },
-      { name: 'André Silva', pos: 'ATA', ovr: 78, age: 27, nat: 'BRA', num: 17 },
+      { name: 'André Silva', pos: 'ATA', alt: ['PD'], ovr: 78, age: 27, nat: 'BRA', num: 17 },
     ],
   },
   {
@@ -394,13 +452,13 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Fernando', pos: 'VOL', ovr: 80, age: 37, nat: 'BRA', num: 5 },
       { name: 'Thiago Maia', pos: 'MC', ovr: 79, age: 27, nat: 'BRA', num: 29 },
       { name: 'Bruno Henrique', pos: 'MC', ovr: 78, age: 35, nat: 'BRA', num: 8 },
-      { name: 'Alan Patrick', pos: 'MEI', ovr: 84, age: 33, nat: 'BRA', num: 10 },
-      { name: 'Gabriel Carvalho', pos: 'MEI', ovr: 78, age: 17, nat: 'BRA', num: 34 },
-      { name: 'Wesley', pos: 'PE', ovr: 80, age: 25, nat: 'BRA', num: 21 },
-      { name: 'Tabata', pos: 'PD', ovr: 78, age: 27, nat: 'BRA', num: 17 },
-      { name: 'Wanderson', pos: 'PE', ovr: 77, age: 30, nat: 'BRA', num: 11 },
-      { name: 'Rafael Borré', pos: 'ATA', ovr: 82, age: 29, nat: 'COL', num: 19 },
-      { name: 'Enner Valencia', pos: 'ATA', ovr: 81, age: 35, nat: 'EQU', num: 13 },
+      { name: 'Alan Patrick', pos: 'MEI', alt: ['PE', 'ATA'], ovr: 84, age: 33, nat: 'BRA', num: 10 },
+      { name: 'Gabriel Carvalho', pos: 'MEI', alt: ['PD'], ovr: 78, age: 17, nat: 'BRA', num: 34 },
+      { name: 'Wesley', pos: 'PE', alt: ['PD', 'ATA'], ovr: 80, age: 25, nat: 'BRA', num: 21 },
+      { name: 'Tabata', pos: 'PD', alt: ['MEI'], ovr: 78, age: 27, nat: 'BRA', num: 17 },
+      { name: 'Wanderson', pos: 'PE', alt: ['PD'], ovr: 77, age: 30, nat: 'BRA', num: 11 },
+      { name: 'Rafael Borré', pos: 'ATA', alt: ['PD'], ovr: 82, age: 29, nat: 'COL', num: 19 },
+      { name: 'Enner Valencia', pos: 'ATA', alt: ['PE'], ovr: 81, age: 35, nat: 'EQU', num: 13 },
     ],
   },
   {
@@ -416,14 +474,14 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Kuscevic', pos: 'ZAG', ovr: 79, age: 28, nat: 'CHI', num: 13 },
       { name: 'Bruno Pacheco', pos: 'LE', ovr: 78, age: 32, nat: 'BRA', num: 6 },
       { name: 'Diogo Barbosa', pos: 'LE', ovr: 76, age: 32, nat: 'BRA', num: 16 },
-      { name: 'Hércules', pos: 'VOL', ovr: 80, age: 24, nat: 'BRA', num: 35 },
+      { name: 'Hércules', pos: 'VOL', alt: ['MC'], ovr: 80, age: 24, nat: 'BRA', num: 35 },
       { name: 'Lucas Sasha', pos: 'VOL', ovr: 78, age: 34, nat: 'BRA', num: 88 },
-      { name: 'Matheus Rossetto', pos: 'MC', ovr: 77, age: 28, nat: 'BRA', num: 5 },
-      { name: 'Tomás Pochettino', pos: 'MEI', ovr: 80, age: 28, nat: 'ARG', num: 7 },
-      { name: 'Yago Pikachu', pos: 'PD', ovr: 79, age: 32, nat: 'BRA', num: 22 },
-      { name: 'Marinho', pos: 'PD', ovr: 78, age: 34, nat: 'BRA', num: 11 },
-      { name: 'Moisés', pos: 'PE', ovr: 80, age: 28, nat: 'BRA', num: 21 },
-      { name: 'Breno Lopes', pos: 'PE', ovr: 77, age: 28, nat: 'BRA', num: 26 },
+      { name: 'Matheus Rossetto', pos: 'MC', alt: ['VOL'], ovr: 77, age: 28, nat: 'BRA', num: 5 },
+      { name: 'Tomás Pochettino', pos: 'MEI', alt: ['MC', 'PD'], ovr: 80, age: 28, nat: 'ARG', num: 7 },
+      { name: 'Yago Pikachu', pos: 'PD', alt: ['LD', 'MEI'], ovr: 79, age: 32, nat: 'BRA', num: 22 },
+      { name: 'Marinho', pos: 'PD', alt: ['PE'], ovr: 78, age: 34, nat: 'BRA', num: 11 },
+      { name: 'Moisés', pos: 'PE', alt: ['ATA'], ovr: 80, age: 28, nat: 'BRA', num: 21 },
+      { name: 'Breno Lopes', pos: 'PE', alt: ['PD'], ovr: 77, age: 28, nat: 'BRA', num: 26 },
       { name: 'Juan Lucero', pos: 'ATA', ovr: 82, age: 33, nat: 'ARG', num: 9 },
       { name: 'Renato Kayzer', pos: 'ATA', ovr: 76, age: 28, nat: 'BRA', num: 79 },
     ],
@@ -441,16 +499,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Jonathan Jesus', pos: 'ZAG', ovr: 76, age: 20, nat: 'BRA', num: 34 },
       { name: 'Marlon', pos: 'LE', ovr: 79, age: 27, nat: 'BRA', num: 3 },
       { name: 'Kaiki', pos: 'LE', ovr: 76, age: 21, nat: 'BRA', num: 6 },
-      { name: 'Lucas Romero', pos: 'VOL', ovr: 79, age: 30, nat: 'ARG', num: 29 },
-      { name: 'Matheus Henrique', pos: 'MC', ovr: 81, age: 26, nat: 'BRA', num: 97 },
+      { name: 'Lucas Romero', pos: 'VOL', alt: ['MC'], ovr: 79, age: 30, nat: 'ARG', num: 29 },
+      { name: 'Matheus Henrique', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 81, age: 26, nat: 'BRA', num: 97 },
       { name: 'Walace', pos: 'VOL', ovr: 79, age: 29, nat: 'BRA', num: 20 },
-      { name: 'Matheus Pereira', pos: 'MEI', ovr: 84, age: 28, nat: 'BRA', num: 10 },
-      { name: 'Eduardo', pos: 'MEI', ovr: 78, age: 35, nat: 'BRA', num: 21 },
-      { name: 'Dudu', pos: 'PE', ovr: 80, age: 32, nat: 'BRA', num: 7 },
-      { name: 'Gabriel Veron', pos: 'PD', ovr: 78, age: 22, nat: 'BRA', num: 30 },
-      { name: 'Marquinhos', pos: 'PD', ovr: 77, age: 21, nat: 'BRA', num: 17 },
+      { name: 'Matheus Pereira', pos: 'MEI', alt: ['PD', 'PE', 'ATA'], ovr: 84, age: 28, nat: 'BRA', num: 10 },
+      { name: 'Eduardo', pos: 'MEI', alt: ['MC'], ovr: 78, age: 35, nat: 'BRA', num: 21 },
+      { name: 'Dudu', pos: 'PE', alt: ['PD', 'MEI'], ovr: 80, age: 32, nat: 'BRA', num: 7 },
+      { name: 'Gabriel Veron', pos: 'PD', alt: ['PE', 'ATA'], ovr: 78, age: 22, nat: 'BRA', num: 30 },
+      { name: 'Marquinhos', pos: 'PD', alt: ['PE'], ovr: 77, age: 21, nat: 'BRA', num: 17 },
       { name: 'Kaio Jorge', pos: 'ATA', ovr: 80, age: 22, nat: 'BRA', num: 19 },
-      { name: 'Gabigol', pos: 'ATA', ovr: 82, age: 28, nat: 'BRA', num: 9 },
+      { name: 'Gabigol', pos: 'ATA', alt: ['PD'], ovr: 82, age: 28, nat: 'BRA', num: 9 },
     ],
   },
   {
@@ -466,14 +524,14 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Cacá', pos: 'ZAG', ovr: 77, age: 25, nat: 'BRA', num: 25 },
       { name: 'Matheus Bidu', pos: 'LE', ovr: 78, age: 25, nat: 'BRA', num: 21 },
       { name: 'Diego Palacios', pos: 'LE', ovr: 76, age: 25, nat: 'EQU', num: 6 },
-      { name: 'José Martínez', pos: 'VOL', ovr: 79, age: 30, nat: 'VEN', num: 70 },
-      { name: 'André Carrillo', pos: 'MC', ovr: 80, age: 33, nat: 'PER', num: 19 },
-      { name: 'Breno Bidon', pos: 'MC', ovr: 79, age: 19, nat: 'BRA', num: 27 },
-      { name: 'Rodrigo Garro', pos: 'MEI', ovr: 84, age: 26, nat: 'ARG', num: 8 },
-      { name: 'Igor Coronado', pos: 'MEI', ovr: 79, age: 32, nat: 'BRA', num: 77 },
-      { name: 'Talles Magno', pos: 'PE', ovr: 78, age: 22, nat: 'BRA', num: 43 },
-      { name: 'Ángel Romero', pos: 'PD', ovr: 78, age: 32, nat: 'PAR', num: 11 },
-      { name: 'Memphis Depay', pos: 'PE', ovr: 84, age: 30, nat: 'HOL', num: 94 },
+      { name: 'José Martínez', pos: 'VOL', alt: ['MC'], ovr: 79, age: 30, nat: 'VEN', num: 70 },
+      { name: 'André Carrillo', pos: 'MC', alt: ['PD', 'MEI'], ovr: 80, age: 33, nat: 'PER', num: 19 },
+      { name: 'Breno Bidon', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 79, age: 19, nat: 'BRA', num: 27 },
+      { name: 'Rodrigo Garro', pos: 'MEI', alt: ['PE', 'PD'], ovr: 84, age: 26, nat: 'ARG', num: 8 },
+      { name: 'Igor Coronado', pos: 'MEI', alt: ['PE'], ovr: 79, age: 32, nat: 'BRA', num: 77 },
+      { name: 'Talles Magno', pos: 'PE', alt: ['ATA'], ovr: 78, age: 22, nat: 'BRA', num: 43 },
+      { name: 'Ángel Romero', pos: 'PD', alt: ['PE', 'ATA'], ovr: 78, age: 32, nat: 'PAR', num: 11 },
+      { name: 'Memphis Depay', pos: 'PE', alt: ['ATA', 'MEI'], ovr: 84, age: 30, nat: 'HOL', num: 94 },
       { name: 'Yuri Alberto', pos: 'ATA', ovr: 83, age: 23, nat: 'BRA', num: 9 },
       { name: 'Héctor Hernández', pos: 'ATA', ovr: 76, age: 29, nat: 'ESP', num: 22 },
     ],
@@ -489,18 +547,18 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Gabriel Xavier', pos: 'ZAG', ovr: 78, age: 23, nat: 'BRA', num: 3 },
       { name: 'Kanu', pos: 'ZAG', ovr: 78, age: 27, nat: 'BRA', num: 4 },
       { name: 'Victor Cuesta', pos: 'ZAG', ovr: 77, age: 36, nat: 'ARG', num: 14 },
-      { name: 'Luciano Juba', pos: 'LE', ovr: 79, age: 25, nat: 'BRA', num: 46 },
+      { name: 'Luciano Juba', pos: 'LE', alt: ['PE', 'MEI'], ovr: 79, age: 25, nat: 'BRA', num: 46 },
       { name: 'Iago Borduchi', pos: 'LE', ovr: 76, age: 27, nat: 'BRA', num: 25 },
-      { name: 'Caio Alexandre', pos: 'VOL', ovr: 80, age: 25, nat: 'BRA', num: 19 },
-      { name: 'Jean Lucas', pos: 'MC', ovr: 80, age: 26, nat: 'BRA', num: 6 },
-      { name: 'Everton Ribeiro', pos: 'MEI', ovr: 81, age: 35, nat: 'BRA', num: 10 },
-      { name: 'Cauly', pos: 'MEI', ovr: 81, age: 29, nat: 'BRA', num: 8 },
-      { name: 'Erick Pulga', pos: 'PE', ovr: 79, age: 24, nat: 'BRA', num: 16 },
-      { name: 'Ademir', pos: 'PD', ovr: 77, age: 29, nat: 'BRA', num: 7 },
-      { name: 'Biel', pos: 'PE', ovr: 78, age: 23, nat: 'BRA', num: 11 },
-      { name: 'Thaciano', pos: 'MEI', ovr: 78, age: 29, nat: 'BRA', num: 16 },
+      { name: 'Caio Alexandre', pos: 'VOL', alt: ['MC'], ovr: 80, age: 25, nat: 'BRA', num: 19 },
+      { name: 'Jean Lucas', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 80, age: 26, nat: 'BRA', num: 6 },
+      { name: 'Everton Ribeiro', pos: 'MEI', alt: ['PD', 'MC'], ovr: 81, age: 35, nat: 'BRA', num: 10 },
+      { name: 'Cauly', pos: 'MEI', alt: ['PE', 'PD'], ovr: 81, age: 29, nat: 'BRA', num: 8 },
+      { name: 'Erick Pulga', pos: 'PE', alt: ['PD', 'ATA'], ovr: 79, age: 24, nat: 'BRA', num: 16 },
+      { name: 'Ademir', pos: 'PD', alt: ['PE'], ovr: 77, age: 29, nat: 'BRA', num: 7 },
+      { name: 'Biel', pos: 'PE', alt: ['PD'], ovr: 78, age: 23, nat: 'BRA', num: 11 },
+      { name: 'Thaciano', pos: 'MEI', alt: ['ATA', 'MC'], ovr: 78, age: 29, nat: 'BRA', num: 16 },
       { name: 'Everaldo', pos: 'ATA', ovr: 78, age: 33, nat: 'BRA', num: 9 },
-      { name: 'Lucho Rodríguez', pos: 'ATA', ovr: 79, age: 21, nat: 'URU', num: 17 },
+      { name: 'Lucho Rodríguez', pos: 'ATA', alt: ['PD'], ovr: 79, age: 21, nat: 'URU', num: 17 },
     ],
   },
   // Champions League Clubs
@@ -517,16 +575,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Raúl Asencio', pos: 'ZAG', ovr: 80, age: 21, nat: 'ESP', num: 35 },
       { name: 'Ferland Mendy', pos: 'LE', ovr: 84, age: 29, nat: 'FRA', num: 23 },
       { name: 'Fran García', pos: 'LE', ovr: 79, age: 25, nat: 'ESP', num: 20 },
-      { name: 'Aurélien Tchouaméni', pos: 'VOL', ovr: 86, age: 24, nat: 'FRA', num: 14 },
-      { name: 'Federico Valverde', pos: 'MC', ovr: 89, age: 26, nat: 'URU', num: 8 },
-      { name: 'Eduardo Camavinga', pos: 'MC', ovr: 85, age: 22, nat: 'FRA', num: 6 },
-      { name: 'Jude Bellingham', pos: 'MEI', ovr: 90, age: 21, nat: 'ING', num: 5 },
-      { name: 'Arda Güler', pos: 'MEI', ovr: 81, age: 19, nat: 'TUR', num: 15 },
-      { name: 'Rodrygo', pos: 'PD', ovr: 87, age: 23, nat: 'BRA', num: 11 },
-      { name: 'Brahim Díaz', pos: 'PD', ovr: 83, age: 25, nat: 'MAR', num: 21 },
-      { name: 'Vinícius Júnior', pos: 'PE', ovr: 91, age: 24, nat: 'BRA', num: 7 },
-      { name: 'Kylian Mbappé', pos: 'ATA', ovr: 91, age: 25, nat: 'FRA', num: 9 },
-      { name: 'Endrick', pos: 'ATA', ovr: 80, age: 18, nat: 'BRA', num: 16 },
+      { name: 'Aurélien Tchouaméni', pos: 'VOL', alt: ['MC'], ovr: 86, age: 24, nat: 'FRA', num: 14 },
+      { name: 'Federico Valverde', pos: 'MC', alt: ['VOL', 'MEI', 'PD'], ovr: 89, age: 26, nat: 'URU', num: 8 },
+      { name: 'Eduardo Camavinga', pos: 'MC', alt: ['VOL', 'LE'], ovr: 85, age: 22, nat: 'FRA', num: 6 },
+      { name: 'Jude Bellingham', pos: 'MEI', alt: ['MC', 'ATA'], ovr: 90, age: 21, nat: 'ING', num: 5 },
+      { name: 'Arda Güler', pos: 'MEI', alt: ['PD'], ovr: 81, age: 19, nat: 'TUR', num: 15 },
+      { name: 'Rodrygo', pos: 'PD', alt: ['PE', 'ATA', 'MEI'], ovr: 87, age: 23, nat: 'BRA', num: 11 },
+      { name: 'Brahim Díaz', pos: 'PD', alt: ['MEI', 'PE'], ovr: 83, age: 25, nat: 'MAR', num: 21 },
+      { name: 'Vinícius Júnior', pos: 'PE', alt: ['ATA', 'PD'], ovr: 91, age: 24, nat: 'BRA', num: 7 },
+      { name: 'Kylian Mbappé', pos: 'ATA', alt: ['PE', 'PD'], ovr: 91, age: 25, nat: 'FRA', num: 9 },
+      { name: 'Endrick', pos: 'ATA', alt: ['PD'], ovr: 80, age: 18, nat: 'BRA', num: 16 },
     ],
   },
   {
@@ -542,16 +600,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'John Stones', pos: 'ZAG', ovr: 85, age: 30, nat: 'ING', num: 5 },
       { name: 'Joško Gvardiol', pos: 'LE', ovr: 85, age: 22, nat: 'CRO', num: 24 },
       { name: 'Nathan Aké', pos: 'LE', ovr: 84, age: 29, nat: 'HOL', num: 6 },
-      { name: 'Rodri', pos: 'VOL', ovr: 91, age: 28, nat: 'ESP', num: 16 },
-      { name: 'Mateo Kovačić', pos: 'MC', ovr: 83, age: 30, nat: 'CRO', num: 8 },
-      { name: 'Bernardo Silva', pos: 'MC', ovr: 88, age: 30, nat: 'POR', num: 20 },
-      { name: 'Kevin De Bruyne', pos: 'MEI', ovr: 89, age: 33, nat: 'BEL', num: 17 },
-      { name: 'Phil Foden', pos: 'PD', ovr: 88, age: 24, nat: 'ING', num: 47 },
-      { name: 'Savinho', pos: 'PD', ovr: 83, age: 20, nat: 'BRA', num: 26 },
-      { name: 'Jérémy Doku', pos: 'PE', ovr: 83, age: 22, nat: 'BEL', num: 11 },
-      { name: 'Jack Grealish', pos: 'PE', ovr: 83, age: 29, nat: 'ING', num: 10 },
+      { name: 'Rodri', pos: 'VOL', alt: ['MC'], ovr: 91, age: 28, nat: 'ESP', num: 16 },
+      { name: 'Mateo Kovačić', pos: 'MC', alt: ['VOL'], ovr: 83, age: 30, nat: 'CRO', num: 8 },
+      { name: 'Bernardo Silva', pos: 'MC', alt: ['MEI', 'PD'], ovr: 88, age: 30, nat: 'POR', num: 20 },
+      { name: 'Kevin De Bruyne', pos: 'MEI', alt: ['MC'], ovr: 89, age: 33, nat: 'BEL', num: 17 },
+      { name: 'Phil Foden', pos: 'PD', alt: ['MEI', 'PE', 'ATA'], ovr: 88, age: 24, nat: 'ING', num: 47 },
+      { name: 'Savinho', pos: 'PD', alt: ['PE'], ovr: 83, age: 20, nat: 'BRA', num: 26 },
+      { name: 'Jérémy Doku', pos: 'PE', alt: ['PD'], ovr: 83, age: 22, nat: 'BEL', num: 11 },
+      { name: 'Jack Grealish', pos: 'PE', alt: ['MEI'], ovr: 83, age: 29, nat: 'ING', num: 10 },
       { name: 'Erling Haaland', pos: 'ATA', ovr: 91, age: 24, nat: 'NOR', num: 9 },
-      { name: 'Omar Marmoush', pos: 'ATA', ovr: 83, age: 25, nat: 'EGI', num: 7 },
+      { name: 'Omar Marmoush', pos: 'ATA', alt: ['PE', 'PD'], ovr: 83, age: 25, nat: 'EGI', num: 7 },
     ],
   },
   {
@@ -567,16 +625,16 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
       { name: 'Iñigo Martínez', pos: 'ZAG', ovr: 83, age: 33, nat: 'ESP', num: 5 },
       { name: 'Alejandro Balde', pos: 'LE', ovr: 83, age: 21, nat: 'ESP', num: 3 },
       { name: 'Gerard Martín', pos: 'LE', ovr: 76, age: 22, nat: 'ESP', num: 35 },
-      { name: 'Marc Casadó', pos: 'VOL', ovr: 81, age: 21, nat: 'ESP', num: 17 },
-      { name: 'Pedri', pos: 'MC', ovr: 88, age: 22, nat: 'ESP', num: 8 },
-      { name: 'Gavi', pos: 'MC', ovr: 84, age: 20, nat: 'ESP', num: 6 },
-      { name: 'Dani Olmo', pos: 'MEI', ovr: 85, age: 26, nat: 'ESP', num: 20 },
-      { name: 'Fermín López', pos: 'MEI', ovr: 81, age: 21, nat: 'ESP', num: 16 },
-      { name: 'Lamine Yamal', pos: 'PD', ovr: 87, age: 17, nat: 'ESP', num: 19 },
-      { name: 'Raphinha', pos: 'PE', ovr: 88, age: 27, nat: 'BRA', num: 11 },
-      { name: 'Ferran Torres', pos: 'PE', ovr: 81, age: 24, nat: 'ESP', num: 7 },
+      { name: 'Marc Casadó', pos: 'VOL', alt: ['MC'], ovr: 81, age: 21, nat: 'ESP', num: 17 },
+      { name: 'Pedri', pos: 'MC', alt: ['MEI', 'VOL'], ovr: 88, age: 22, nat: 'ESP', num: 8 },
+      { name: 'Gavi', pos: 'MC', alt: ['MEI', 'VOL'], ovr: 84, age: 20, nat: 'ESP', num: 6 },
+      { name: 'Dani Olmo', pos: 'MEI', alt: ['PE', 'ATA'], ovr: 85, age: 26, nat: 'ESP', num: 20 },
+      { name: 'Fermín López', pos: 'MEI', alt: ['MC', 'PE'], ovr: 81, age: 21, nat: 'ESP', num: 16 },
+      { name: 'Lamine Yamal', pos: 'PD', alt: ['PE', 'MEI'], ovr: 87, age: 17, nat: 'ESP', num: 19 },
+      { name: 'Raphinha', pos: 'PE', alt: ['PD', 'MEI', 'ATA'], ovr: 88, age: 27, nat: 'BRA', num: 11 },
+      { name: 'Ferran Torres', pos: 'PE', alt: ['ATA', 'PD'], ovr: 81, age: 24, nat: 'ESP', num: 7 },
       { name: 'Robert Lewandowski', pos: 'ATA', ovr: 89, age: 36, nat: 'POL', num: 9 },
-      { name: 'Pau Víctor', pos: 'ATA', ovr: 76, age: 23, nat: 'ESP', num: 18 },
+      { name: 'Pau Víctor', pos: 'ATA', alt: ['PE'], ovr: 76, age: 23, nat: 'ESP', num: 18 },
     ],
   },
   {
@@ -586,25 +644,91 @@ export const REAL_CLUB_SEEDS: RealClubSeed[] = [
     players: [
       { name: 'Alisson Becker', pos: 'GOL', ovr: 89, age: 32, nat: 'BRA', num: 1 },
       { name: 'Caoimhin Kelleher', pos: 'GOL', ovr: 80, age: 26, nat: 'IRL', num: 62 },
-      { name: 'Trent Alexander-Arnold', pos: 'LD', ovr: 87, age: 26, nat: 'ING', num: 66 },
+      { name: 'Trent Alexander-Arnold', pos: 'LD', alt: ['MC'], ovr: 87, age: 26, nat: 'ING', num: 66 },
       { name: 'Virgil van Dijk', pos: 'ZAG', ovr: 90, age: 33, nat: 'HOL', num: 4 },
       { name: 'Ibrahima Konaté', pos: 'ZAG', ovr: 85, age: 25, nat: 'FRA', num: 5 },
       { name: 'Jarell Quansah', pos: 'ZAG', ovr: 78, age: 21, nat: 'ING', num: 78 },
       { name: 'Andrew Robertson', pos: 'LE', ovr: 85, age: 30, nat: 'ESC', num: 26 },
       { name: 'Kostas Tsimikas', pos: 'LE', ovr: 79, age: 28, nat: 'GRE', num: 21 },
-      { name: 'Ryan Gravenberch', pos: 'VOL', ovr: 84, age: 22, nat: 'HOL', num: 38 },
-      { name: 'Alexis Mac Allister', pos: 'MC', ovr: 87, age: 25, nat: 'ARG', num: 10 },
-      { name: 'Dominik Szoboszlai', pos: 'MEI', ovr: 84, age: 24, nat: 'HUN', num: 8 },
-      { name: 'Curtis Jones', pos: 'MC', ovr: 81, age: 23, nat: 'ING', num: 17 },
-      { name: 'Mohamed Salah', pos: 'PD', ovr: 90, age: 32, nat: 'EGI', num: 11 },
-      { name: 'Luis Díaz', pos: 'PE', ovr: 86, age: 27, nat: 'COL', num: 7 },
-      { name: 'Cody Gakpo', pos: 'PE', ovr: 84, age: 25, nat: 'HOL', num: 18 },
-      { name: 'Federico Chiesa', pos: 'PD', ovr: 82, age: 27, nat: 'ITA', num: 14 },
-      { name: 'Diogo Jota', pos: 'ATA', ovr: 85, age: 28, nat: 'POR', num: 20 },
-      { name: 'Darwin Núñez', pos: 'ATA', ovr: 82, age: 25, nat: 'URU', num: 9 },
+      { name: 'Ryan Gravenberch', pos: 'VOL', alt: ['MC'], ovr: 84, age: 22, nat: 'HOL', num: 38 },
+      { name: 'Alexis Mac Allister', pos: 'MC', alt: ['VOL', 'MEI'], ovr: 87, age: 25, nat: 'ARG', num: 10 },
+      { name: 'Dominik Szoboszlai', pos: 'MEI', alt: ['MC', 'PD'], ovr: 84, age: 24, nat: 'HUN', num: 8 },
+      { name: 'Curtis Jones', pos: 'MC', alt: ['MEI'], ovr: 81, age: 23, nat: 'ING', num: 17 },
+      { name: 'Mohamed Salah', pos: 'PD', alt: ['ATA', 'MEI'], ovr: 90, age: 32, nat: 'EGI', num: 11 },
+      { name: 'Luis Díaz', pos: 'PE', alt: ['ATA', 'PD'], ovr: 86, age: 27, nat: 'COL', num: 7 },
+      { name: 'Cody Gakpo', pos: 'PE', alt: ['ATA', 'MEI'], ovr: 84, age: 25, nat: 'HOL', num: 18 },
+      { name: 'Federico Chiesa', pos: 'PD', alt: ['PE', 'ATA'], ovr: 82, age: 27, nat: 'ITA', num: 14 },
+      { name: 'Diogo Jota', pos: 'ATA', alt: ['PE', 'PD'], ovr: 85, age: 28, nat: 'POR', num: 20 },
+      { name: 'Darwin Núñez', pos: 'ATA', alt: ['PE'], ovr: 82, age: 25, nat: 'URU', num: 9 },
     ],
   },
 ];
+
+const SEED_SECONDARY_MAP: Record<string, Position[]> = Object.fromEntries(
+  REAL_CLUB_SEEDS.flatMap((club) =>
+    club.players
+      .filter((p) => p.alt && p.alt.length > 0)
+      .map((p) => [p.name.trim().toLowerCase(), p.alt!])
+  )
+);
+
+function getDefaultSecondaryPositions(pos: Position): Position[] {
+  switch (pos) {
+    case 'GOL':
+    case 'ZAG':
+    case 'ATA':
+    case 'LE':
+    case 'LD':
+      return [];
+    case 'VOL':
+      return ['MC'];
+    case 'MC':
+      return ['VOL', 'MEI'];
+    case 'MEI':
+      return ['MC'];
+    case 'PE':
+      return ['PD'];
+    case 'PD':
+      return ['PE'];
+  }
+}
+
+export function getPlayerPlayablePositions(player: Player): Position[] {
+  // Goleiro só joga de Goleiro; Zagueiro só joga de Zagueiro.
+  if (player.position === 'GOL') return ['GOL'];
+  if (player.position === 'ZAG') return ['ZAG'];
+
+  const extra =
+    player.secondaryPositions ??
+    SEED_SECONDARY_MAP[player.name.trim().toLowerCase()] ??
+    getDefaultSecondaryPositions(player.position);
+
+  const list: Position[] = [player.position];
+  for (const pos of extra) {
+    if (pos !== 'GOL' && pos !== 'ZAG' && !list.includes(pos)) {
+      list.push(pos);
+    }
+  }
+  return list;
+}
+
+export function canPlayerPlaySlot(
+  player: Player,
+  slot: FormationSlot,
+  slotIndex: number
+): boolean {
+  const isGkSlot = slotIndex === 0 || slot.label === 'GOL';
+  if (isGkSlot) return player.position === 'GOL';
+  if (player.position === 'GOL') return false;
+
+  // Regra estrita: Zagueiro só joga de Zagueiro e vaga de Zagueiro só aceita Zagueiro.
+  if (slot.label === 'ZAG' || player.position === 'ZAG') {
+    return slot.label === 'ZAG' && player.position === 'ZAG';
+  }
+
+  const playable = getPlayerPlayablePositions(player);
+  return playable.some((pos) => slot.accepted.includes(pos));
+}
 
 export function createSquadFromClubSeed(seed: RealClubSeed): Player[] {
   return seed.players.map((p) =>

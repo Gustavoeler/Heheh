@@ -118,3 +118,27 @@ export function playBidFx(muted = false) {
     // ignore
   }
 }
+
+export function playRewardChimeFx(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  try {
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime + idx * 0.065;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  } catch {
+    // ignore
+  }
+}

@@ -18,23 +18,34 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { FORMATIONS, PLAY_STYLES } from '../data/realPlayers';
+import {
+  FORMATIONS,
+  PLAY_STYLES,
+  canPlayerPlaySlot,
+  getFormationsForTeamSize,
+  getPlayerPlayablePositions,
+} from '../data/realPlayers';
 import {
   AttackFocus,
+  ChannelLock,
   Club,
   DefensiveLine,
   FormationId,
   MatchEvent,
   MatchFixture,
   Mentality,
+  OpponentTacticalPlan,
   PassingStyle,
   Player,
   PlayStyleId,
   PressureLevel,
   SetPieceMode,
+  ShotInstruction,
+  TeamTackleIntensity,
   TeamTactics,
 } from '../types/game';
 import { calcClubOvr } from '../utils/engine';
+import { formatMoneyM } from '../utils/formatters';
 import {
   InspectedPlayerInfo,
   Match2DController,
@@ -49,6 +60,11 @@ import {
   TacticalMatchState,
 } from '../utils/matchEngine25D';
 import { playButtonClickFx, playGoalFx, playWhistleFx } from '../utils/sound';
+import {
+  calculateMatchPayout,
+  evaluateTacticalMatchup,
+  getPlayerPersonality,
+} from '../utils/tacticsCoach';
 import { ClubCrest } from './ClubCrest';
 
 interface Match25DViewProps {
@@ -196,6 +212,8 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
           } else if (
             next.phase !== syncedCur.phase &&
             (next.phase === 'PENALTY_KICK' ||
+              next.phase === 'OFFSIDE' ||
+              next.phase === 'SET_PIECE_FREEKICK' ||
               next.phase === 'FULLTIME' ||
               next.phase === 'PENALTY_SHOOTOUT')
           ) {
@@ -371,6 +389,8 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
     SET_PIECE_FREEKICK: 'Falta em Campo',
     SET_PIECE_CORNER: 'Escanteio',
     SET_PIECE_THROWIN: 'Cobrança de Lateral',
+    OFFSIDE: 'Impedimento!',
+    GOAL_SCORED: 'GOOOOL!',
     PENALTY_KICK: 'Pênalti!',
     FULLTIME: 'Encerrado',
     PENALTY_SHOOTOUT: 'Disputa de Pênaltis',
@@ -378,6 +398,132 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
 
   const homeOvr = calcClubOvr(homeClub);
   const awayOvr = calcClubOvr(awayClub);
+
+  // Live Momentum Pressure Gauge derived from possession, shots on target, and tactical matchup
+  const teamSizeForMatch: 5 | 11 = userTeamState.onPitchIds.length === 5 ? 5 : 11;
+  const liveMatchup = userPlays
+    ? evaluateTacticalMatchup(
+        userTeamState.tactics,
+        oppTeamState.tactics,
+        teamSizeForMatch,
+        userTeamState.club,
+        oppTeamState.club
+      )
+    : null;
+
+  const homeMomentumRaw =
+    50 +
+    (homePossPct - 50) * 0.45 +
+    (matchState.home.stats.shotsOnTarget - matchState.away.stats.shotsOnTarget) * 4 +
+    (matchState.possessionSide === 'HOME' ? 6 : -6);
+  const homeMomentumPct = Math.max(18, Math.min(82, Math.round(homeMomentumRaw)));
+  const awayMomentumPct = 100 - homeMomentumPct;
+
+  // Assistant Tactical Hint when user has an actionable edge or tired player
+  const tiredStarterIdx = userPlays
+    ? userTeamState.onPitchIds.findIndex((pid, idx) => {
+        if (!pid || idx === 0) return false;
+        const en = userTeamState.liveEnergy[pid] ?? 90;
+        return en < 56;
+      })
+    : -1;
+
+  const assistantHint: {
+    title: string;
+    detail: string;
+    actionLabel: string;
+    onApply: () => void;
+  } | null = !isFinished && userPlays
+    ? liveMatchup && liveMatchup.netAdvantagePct <= -3
+      ? {
+          title: `Auxiliar Técnico · Alerta Tático (${liveMatchup.netAdvantagePct}%)`,
+          detail: liveMatchup.recommendedCounter.reason,
+          actionLabel: `Aplicar ${liveMatchup.recommendedCounter.playStyleName}`,
+          onApply: () =>
+            updateUserTactics({
+              playStyle: liveMatchup.recommendedCounter.playStyle,
+              mentality: liveMatchup.recommendedCounter.mentality,
+              defensiveLine: liveMatchup.recommendedCounter.defensiveLine,
+              passingStyle: liveMatchup.recommendedCounter.passingStyle,
+              attackFocus: liveMatchup.recommendedCounter.attackFocus,
+            }),
+        }
+      : tiredStarterIdx !== -1 &&
+        userTeamState.subsUsed < 5 &&
+        userTeamState.benchIds.length > 0
+      ? {
+          title: 'Auxiliar Técnico · Jogador Cansado',
+          detail: 'Um titular caiu abaixo de 56% de energia — hora de colocar sangue novo.',
+          actionLabel: 'Abrir Trocas',
+          onApply: () => {
+            setPanelTab('SUBS');
+            setSelectedSubOutIdx(tiredStarterIdx);
+          },
+        }
+      : null
+    : null;
+
+  // Fulltime MVP + Reward Breakdown calculation
+  const fulltimeSummary = isFinished
+    ? (() => {
+        const playerImpact = new Map<string, { player: Player; clubShort: string; score: number; notes: string[] }>();
+        const allStarters = [
+          ...matchState.home.onPitchIds.map((id) => ({
+            id,
+            club: matchState.home.club,
+            stats: matchState.home.stats,
+          })),
+          ...matchState.away.onPitchIds.map((id) => ({
+            id,
+            club: matchState.away.club,
+            stats: matchState.away.stats,
+          })),
+        ];
+
+        allStarters.forEach(({ id, club, stats }) => {
+          if (!id) return;
+          const p = club.players.find((pl) => pl.id === id);
+          if (!p) return;
+          const g = matchState.scorers.filter((s) => s.playerId === id).length;
+          const a = matchState.scorers.filter((s) => s.assistId === id).length;
+          const gkSaves = p.position === 'GOL' ? stats.saves : 0;
+          const score = g * 35 + a * 18 + gkSaves * 8 + p.ovr * 0.4;
+          const notes: string[] = [];
+          if (g > 0) notes.push(`${g} gol(s)`);
+          if (a > 0) notes.push(`${a} assistência(s)`);
+          if (gkSaves >= 3) notes.push(`${gkSaves} defesas`);
+          playerImpact.set(id, {
+            player: p,
+            clubShort: club.identity.shortName,
+            score,
+            notes,
+          });
+        });
+
+        const mvp = [...playerImpact.values()].sort((a, b) => b.score - a.score)[0];
+        const userGf = userIsHome ? matchState.homeGoals : matchState.awayGoals;
+        const userGa = userIsHome ? matchState.awayGoals : matchState.homeGoals;
+        const userWon =
+          userPlays &&
+          (userGf > userGa ||
+            (userGf === userGa &&
+              matchState.shootout.active &&
+              matchState.shootout.winnerSide === (userIsHome ? 'HOME' : 'AWAY')));
+        const userDraw = userPlays && !userWon && userGf === userGa;
+        const userClubRef = userIsHome ? homeClub : awayClub;
+        const payout = userPlays
+          ? calculateMatchPayout({
+              goalsFor: userGf,
+              goalsAgainst: userGa,
+              won: userWon,
+              draw: userDraw,
+              prevWinStreak: userClubRef.winStreak ?? 0,
+            })
+          : null;
+
+        return { mvp, payout, userWon, userDraw };
+      })()
+    : null;
 
   return (
     <div className="space-y-4 pb-10">
@@ -665,7 +811,7 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                 {homeClub.identity.shortName}
                 {matchState.home.stats.redCards > 0 && (
                   <span className="ml-1.5 text-xs text-rose-400">
-                    ({11 - matchState.home.stats.redCards} em campo)
+                    ({matchState.home.onPitchIds.filter(Boolean).length} em campo)
                   </span>
                 )}
               </p>
@@ -704,7 +850,7 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                 {awayClub.identity.shortName}
                 {matchState.away.stats.redCards > 0 && (
                   <span className="ml-1.5 text-xs text-rose-400">
-                    ({11 - matchState.away.stats.redCards} em campo)
+                    ({matchState.away.onPitchIds.filter(Boolean).length} em campo)
                   </span>
                 )}
               </p>
@@ -716,14 +862,76 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
           </div>
         </div>
 
-        {/* Live Action Ticker */}
-        <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between text-xs text-slate-300">
-          <span className="truncate font-medium">{matchState.lastActionLabel}</span>
-          <span className="font-mono text-[11px] text-slate-400 shrink-0 ml-3">
-            Duração {activeDuration}m · {effectiveSpeed}x
-          </span>
+        {/* Live Momentum Bar + Action Ticker */}
+        <div className="mt-3 pt-2.5 border-t border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-400">
+            <span className="tabular-nums text-emerald-400">Pressão {homeClub.identity.sigla} {homeMomentumPct}%</span>
+            <span className="text-slate-400">Termômetro da Partida</span>
+            <span className="tabular-nums text-sky-400">{awayMomentumPct}% {awayClub.identity.sigla}</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-300"
+              style={{ width: `${homeMomentumPct}%` }}
+            />
+            <div
+              className="h-full bg-sky-500 transition-all duration-300"
+              style={{ width: `${awayMomentumPct}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-xs text-slate-300 pt-0.5">
+            <span className="truncate font-medium">{matchState.lastActionLabel}</span>
+            <span className="font-mono text-[11px] text-slate-400 shrink-0 ml-3">
+              Duração {activeDuration}m · {effectiveSpeed}x
+            </span>
+          </div>
         </div>
       </section>
+
+      {/* Fulltime Post-Match Celebration, MVP & Payout Breakdown */}
+      {isFinished && fulltimeSummary && (
+        <section className="bg-white rounded-2xl border border-emerald-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+          <div className="space-y-1.5 min-w-0">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+              {fulltimeSummary.userWon
+                ? 'Vitória Confirmada · Resumo da Partida'
+                : fulltimeSummary.userDraw
+                ? 'Empate Encerrado · Resumo da Partida'
+                : 'Fim de Jogo · Análise Pós-Partida'}
+            </p>
+            {fulltimeSummary.mvp && (
+              <p className="text-base font-extrabold text-slate-900">
+                Craque da Partida: {fulltimeSummary.mvp.player.name} ({fulltimeSummary.mvp.clubShort})
+                {fulltimeSummary.mvp.notes.length > 0
+                  ? ` · ${fulltimeSummary.mvp.notes.join(' · ')}`
+                  : ''}
+              </p>
+            )}
+            <p className="text-xs text-slate-600">
+              {liveMatchup ? `${liveMatchup.headline}. ` : ''}
+              Finalizações no gol: {matchState.home.stats.shotsOnTarget} x{' '}
+              {matchState.away.stats.shotsOnTarget} · Posse: {homePossPct}% x {awayPossPct}%.
+            </p>
+            {fulltimeSummary.payout && (
+              <p className="text-xs font-bold text-emerald-800 tabular-nums">
+                Recompensa: +{formatMoneyM(fulltimeSummary.payout.totalCashM)} em caixa · +
+                {fulltimeSummary.payout.xpEarned} XP
+                {fulltimeSummary.payout.nextWinStreak >= 2
+                  ? ` · Sequência ${fulltimeSummary.payout.nextWinStreak}V`
+                  : ''}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCompleteAndSave}
+            className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold whitespace-nowrap shrink-0 transition-colors"
+          >
+            Salvar Placar & Receber
+          </button>
+        </section>
+      )}
 
       {/* Penalty Shootout Overlay Card when in Mata-Mata tie */}
       {matchState.shootout.active && (
@@ -814,30 +1022,42 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
               <span>Clique em um botão para inspecionar</span>
             </div>
 
-            {inspectedPlayer && (
-              <div className="mt-3 p-3 rounded-xl bg-slate-950 border border-slate-700 text-white flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-extrabold">
-                    {inspectedPlayer.player.name} ({inspectedPlayer.player.position}) ·{' '}
-                    <span className="text-emerald-400">{inspectedPlayer.teamName}</span>
-                  </p>
-                  <p className="text-slate-400 font-mono text-[11px] mt-0.5">
-                    OVR {inspectedPlayer.player.ovr} · Efetivo: FIN{' '}
-                    {Math.round(effStat(inspectedPlayer.player, 'fin', inspectedPlayer.energy, 85))} · DRI{' '}
-                    {Math.round(effStat(inspectedPlayer.player, 'dri', inspectedPlayer.energy, 85))} · PAS{' '}
-                    {Math.round(effStat(inspectedPlayer.player, 'pas', inspectedPlayer.energy, 85))} · DEF{' '}
-                    {Math.round(effStat(inspectedPlayer.player, 'def', inspectedPlayer.energy, 85))} · FIS{' '}
-                    {Math.round(effStat(inspectedPlayer.player, 'fis', inspectedPlayer.energy, 85))}
-                  </p>
+            {inspectedPlayer && (() => {
+              const pers = getPlayerPersonality(inspectedPlayer.player);
+              return (
+                <div className="mt-3 p-3 rounded-xl bg-slate-950 border border-slate-700 text-white flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1">
+                    <p className="font-extrabold flex flex-wrap items-center gap-2">
+                      <span>
+                        {inspectedPlayer.player.name} ({inspectedPlayer.player.position}) ·{' '}
+                        <span className="text-emerald-400">{inspectedPlayer.teamName}</span>
+                      </span>
+                      <span
+                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold text-slate-950"
+                        style={{ backgroundColor: pers.accentColor }}
+                      >
+                        {pers.label}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-slate-300">{pers.summary}</p>
+                    <p className="text-slate-400 font-mono text-[11px]">
+                      OVR {inspectedPlayer.player.ovr} · Efetivo: FIN{' '}
+                      {Math.round(effStat(inspectedPlayer.player, 'fin', inspectedPlayer.energy, 85))} · DRI{' '}
+                      {Math.round(effStat(inspectedPlayer.player, 'dri', inspectedPlayer.energy, 85))} · PAS{' '}
+                      {Math.round(effStat(inspectedPlayer.player, 'pas', inspectedPlayer.energy, 85))} · DEF{' '}
+                      {Math.round(effStat(inspectedPlayer.player, 'def', inspectedPlayer.energy, 85))} · FIS{' '}
+                      {Math.round(effStat(inspectedPlayer.player, 'fis', inspectedPlayer.energy, 85))}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono font-bold">
+                    <span className="text-emerald-400">Energia {inspectedPlayer.energy}%</span>
+                    {inspectedPlayer.yellows > 0 && (
+                      <span className="text-amber-300">1 Amarelo</span>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3 font-mono font-bold">
-                  <span className="text-emerald-400">Energia {inspectedPlayer.energy}%</span>
-                  {inspectedPlayer.yellows > 0 && (
-                    <span className="text-amber-300">1 Amarelo</span>
-                  )}
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
 
           {/* Real-Time Match Stats */}
@@ -902,6 +1122,14 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                 </span>
 
                 <span className="font-bold text-slate-900">
+                  {matchState.home.stats.offsides}
+                </span>
+                <span className="font-sans text-slate-500">Impedimentos</span>
+                <span className="font-bold text-slate-900">
+                  {matchState.away.stats.offsides}
+                </span>
+
+                <span className="font-bold text-slate-900">
                   {matchState.home.stats.yellowCards} / {matchState.home.stats.redCards}
                 </span>
                 <span className="font-sans text-slate-500">Amarelos / Vermelhos</span>
@@ -948,6 +1176,22 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                 </div>
               </div>
 
+              {assistantHint && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-extrabold text-amber-950">{assistantHint.title}</p>
+                    <p className="text-amber-900 text-[11px]">{assistantHint.detail}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={assistantHint.onApply}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] whitespace-nowrap shrink-0"
+                  >
+                    {assistantHint.actionLabel}
+                  </button>
+                </div>
+              )}
+
               {panelTab === 'TACTICS' && (
                 <div className="space-y-3.5 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -962,7 +1206,9 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                         }
                         className="w-full px-3 py-2 rounded-xl border border-slate-200 font-bold text-slate-900 bg-white"
                       >
-                        {(Object.keys(FORMATIONS) as FormationId[]).map((f) => (
+                        {getFormationsForTeamSize(
+                          userTeamState.onPitchIds.length === 5 ? 5 : 11
+                        ).map((f) => (
                           <option key={f} value={f}>
                             {f}
                           </option>
@@ -1099,6 +1345,247 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                       </select>
                     </div>
                   </div>
+
+                  {/* Live Anti-Opponent Controls */}
+                  {(() => {
+                    const livePlan: OpponentTacticalPlan = userTeamState.tactics.opponentPlan || {};
+                    const oppOnPitch = oppTeamState.onPitchIds
+                      .map((id) =>
+                        id ? oppTeamState.club.players.find((p) => p.id === id) : undefined
+                      )
+                      .filter((p): p is Player => Boolean(p))
+                      .filter((p) => p.position !== 'GOL')
+                      .sort((a, b) => b.ovr - a.ovr)
+                      .slice(0, 3);
+                    const userOutfield = userTeamState.onPitchIds
+                      .map((id) =>
+                        id ? userTeamState.club.players.find((p) => p.id === id) : undefined
+                      )
+                      .filter((p): p is Player => Boolean(p))
+                      .filter((p) => p.position !== 'GOL');
+
+                    const updatePlan = (patch: Partial<OpponentTacticalPlan>) => {
+                      updateUserTactics({
+                        opponentPlan: {
+                          ...livePlan,
+                          ...patch,
+                        },
+                      });
+                    };
+
+                    const toggleLiveMark = (targetId: string, mode: 'FREE' | 'PRESS' | 'HARD') => {
+                      const marks = [...(livePlan.manMarks || [])];
+                      const hardSet = new Set(livePlan.hardTacklePlayerIds || []);
+                      const existing = marks.find((m) => m.targetPlayerId === targetId);
+
+                      if (mode === 'FREE') {
+                        hardSet.delete(targetId);
+                        updatePlan({
+                          manMarks: marks.filter((m) => m.targetPlayerId !== targetId),
+                          hardTacklePlayerIds: Array.from(hardSet),
+                        });
+                        return;
+                      }
+
+                      const fallbackMarker = [...userOutfield].sort(
+                        (a, b) => b.stats.def + b.stats.fis - (a.stats.def + a.stats.fis)
+                      )[0];
+                      const markerId =
+                        existing?.markerPlayerId ||
+                        userOutfield.find((u) => !marks.some((m) => m.markerPlayerId === u.id))?.id ||
+                        fallbackMarker?.id;
+
+                      if (mode === 'HARD') hardSet.add(targetId);
+                      else hardSet.delete(targetId);
+
+                      let nextMarks = marks.filter((m) => m.targetPlayerId !== targetId);
+                      if (markerId) {
+                        nextMarks = nextMarks.filter((m) => m.markerPlayerId !== markerId);
+                        nextMarks.push({
+                          markerPlayerId: markerId,
+                          targetPlayerId: targetId,
+                          intensity: mode === 'HARD' ? 'HARD_TACKLE' : 'PRESS_ALL_GAME',
+                        });
+                      }
+                      updatePlan({
+                        manMarks: nextMarks,
+                        hardTacklePlayerIds: Array.from(hardSet),
+                      });
+                    };
+
+                    return (
+                      <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-extrabold text-slate-900">
+                            Plano vs {oppTeamState.club.identity.shortName} (Ao Vivo)
+                          </p>
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {oppTeamState.tactics.formation}
+                          </span>
+                        </div>
+
+                        {oppOnPitch.length > 0 && (
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-semibold text-slate-500">
+                              Principais Ameaças do Rival
+                            </p>
+                            {oppOnPitch.map((op) => {
+                              const rule = livePlan.manMarks?.find(
+                                (m) => m.targetPlayerId === op.id
+                              );
+                              const isHard =
+                                rule?.intensity === 'HARD_TACKLE' ||
+                                Boolean(livePlan.hardTacklePlayerIds?.includes(op.id));
+                              const mode: 'FREE' | 'PRESS' | 'HARD' = isHard
+                                ? 'HARD'
+                                : rule
+                                ? 'PRESS'
+                                : 'FREE';
+                              const markerName = rule
+                                ? userOutfield.find((u) => u.id === rule.markerPlayerId)?.shortName
+                                : null;
+                              return (
+                                <div
+                                  key={op.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-lg border border-slate-200/80 px-2.5 py-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-900 truncate">
+                                      {op.shortName} ({op.position} · {op.ovr})
+                                    </p>
+                                    {markerName && (
+                                      <p className="text-[10px] font-semibold text-emerald-700">
+                                        Marcado por {markerName}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleLiveMark(op.id, 'FREE')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap ${
+                                        mode === 'FREE'
+                                          ? 'bg-slate-900 text-white'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      Livre
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleLiveMark(op.id, 'PRESS')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap ${
+                                        mode === 'PRESS'
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      Pressionar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleLiveMark(op.id, 'HARD')}
+                                      className={`px-2 py-1 rounded-md text-[10px] font-bold whitespace-nowrap ${
+                                        mode === 'HARD'
+                                          ? 'bg-rose-600 text-white'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      Entrada Forte
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label
+                              htmlFor="live-lock-channel"
+                              className="block text-[11px] font-semibold text-slate-500 mb-1"
+                            >
+                              Fechar Setor
+                            </label>
+                            <select
+                              id="live-lock-channel"
+                              value={livePlan.lockChannel || 'NONE'}
+                              onChange={(e) =>
+                                updatePlan({ lockChannel: e.target.value as ChannelLock })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+                            >
+                              <option value="NONE">Setores Livres</option>
+                              <option value="LEFT">Fechar Esquerda</option>
+                              <option value="CENTER">Fechar Centro</option>
+                              <option value="RIGHT">Fechar Direita</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="live-shot-instruction"
+                              className="block text-[11px] font-semibold text-slate-500 mb-1"
+                            >
+                              Finalização
+                            </label>
+                            <select
+                              id="live-shot-instruction"
+                              value={livePlan.shotInstruction || 'BALANCED'}
+                              onChange={(e) =>
+                                updatePlan({
+                                  shotInstruction: e.target.value as ShotInstruction,
+                                })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+                            >
+                              <option value="BALANCED">Equilibrado</option>
+                              <option value="LONG_SHOTS">Chutar de Longe</option>
+                              <option value="INSIDE_BOX">Entrar na Área</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="live-tackle-intensity"
+                              className="block text-[11px] font-semibold text-slate-500 mb-1"
+                            >
+                              Pegada Coletiva
+                            </label>
+                            <select
+                              id="live-tackle-intensity"
+                              value={livePlan.tackleIntensity || 'NORMAL'}
+                              onChange={(e) =>
+                                updatePlan({
+                                  tackleIntensity: e.target.value as TeamTackleIntensity,
+                                })
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-900 bg-white"
+                            >
+                              <option value="CAUTIOUS">Cautelosa</option>
+                              <option value="NORMAL">Normal</option>
+                              <option value="HARD">Forte / Carrinhos</option>
+                            </select>
+                          </div>
+
+                          <div className="flex items-end">
+                            <button
+                              type="button"
+                              onClick={() => updatePlan({ offsideTrap: !livePlan.offsideTrap })}
+                              className={`w-full py-1.5 px-2.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                                livePlan.offsideTrap
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-white border border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              Impedimento: {livePlan.offsideTrap ? 'Ativa' : 'Desligada'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {(() => {
                     const readout = describeTeamTactics(userTeamState.tactics);
@@ -1255,27 +1742,92 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                         ← Cancelar seleção
                       </button>
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                        {userTeamState.benchIds.map((bid) => {
-                          const bp = userTeamState.club.players.find((pl) => pl.id === bid);
-                          if (!bp) return null;
-                          return (
-                            <button
-                              key={bid}
-                              type="button"
-                              onClick={() => handleUserSub(bid)}
-                              className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 text-left"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono font-extrabold text-emerald-800">
-                                  {bp.ovr}
-                                </span>
-                                <span className="font-bold text-slate-500">{bp.position}</span>
-                                <span className="font-bold text-slate-900">{bp.name}</span>
-                              </div>
-                              <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-700" />
-                            </button>
+                        {(() => {
+                          const targetSlot =
+                            FORMATIONS[userTeamState.tactics.formation]?.[selectedSubOutIdx];
+                          const benchPlayers = userTeamState.benchIds
+                            .map((bid) => userTeamState.club.players.find((pl) => pl.id === bid))
+                            .filter((bp): bp is Player => Boolean(bp));
+                          const eligibleBench = benchPlayers.filter((bp) =>
+                            targetSlot
+                              ? canPlayerPlaySlot(bp, targetSlot, selectedSubOutIdx)
+                              : selectedSubOutIdx === 0
+                              ? bp.position === 'GOL'
+                              : bp.position !== 'GOL'
                           );
-                        })}
+                          const incompatibleBench = benchPlayers.filter(
+                            (bp) => !eligibleBench.includes(bp)
+                          );
+
+                          if (benchPlayers.length === 0) {
+                            return (
+                              <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                                Nenhum reserva disponível no banco.
+                              </p>
+                            );
+                          }
+
+                          return (
+                            <>
+                              {eligibleBench.length === 0 && (
+                                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                                  Nenhum reserva compatível com a vaga{' '}
+                                  <strong>{targetSlot?.label ?? 'selecionada'}</strong> disponível no banco.
+                                </p>
+                              )}
+                              {eligibleBench.map((bp) => {
+                                const playable = getPlayerPlayablePositions(bp);
+                                return (
+                                  <button
+                                    key={bp.id}
+                                    type="button"
+                                    onClick={() => handleUserSub(bp.id)}
+                                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 text-left"
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-mono font-extrabold text-emerald-800">
+                                        {bp.ovr}
+                                      </span>
+                                      <span className="font-bold text-slate-500">{bp.position}</span>
+                                      <span className="font-bold text-slate-900 truncate">
+                                        {bp.name}
+                                      </span>
+                                      {playable.length > 1 && (
+                                        <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
+                                          ({playable.slice(1).join('/')})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  </button>
+                                );
+                              })}
+                              {incompatibleBench.map((bp) => (
+                                <div
+                                  key={bp.id}
+                                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 opacity-55 text-left"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="font-mono font-bold text-slate-500">
+                                      {bp.ovr}
+                                    </span>
+                                    <span className="font-bold text-slate-400">{bp.position}</span>
+                                    <span className="font-semibold text-slate-600 truncate">
+                                      {bp.name}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] font-bold text-rose-600 shrink-0">
+                                    {bp.position === 'ZAG'
+                                      ? 'Só ZAG'
+                                      : bp.position === 'GOL'
+                                      ? 'Só GOL'
+                                      : `Não faz ${targetSlot?.label ?? 'vaga'}`}
+                                  </span>
+                                </div>
+                              ))}
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}
@@ -1323,7 +1875,11 @@ export const Match25DView: React.FC<Match25DViewProps> = ({
                     ? 'bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold'
                     : ev.type === 'RED' || ev.type === 'INJURY'
                     ? 'bg-rose-50 border border-rose-200 text-rose-900 font-semibold'
-                    : ev.type === 'YELLOW' || ev.type === 'PENALTY' || ev.type === 'SHOOTOUT'
+                    : ev.type === 'YELLOW' ||
+                      ev.type === 'PENALTY' ||
+                      ev.type === 'SHOOTOUT' ||
+                      ev.type === 'OFFSIDE' ||
+                      ev.type === 'FOUL'
                     ? 'bg-amber-50 border border-amber-200 text-amber-950 font-semibold'
                     : ev.type === 'CROSS' || ev.type === 'THROWIN'
                     ? 'bg-sky-50 border border-sky-200 text-sky-950 font-medium'

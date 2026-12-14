@@ -177,6 +177,14 @@
         "maxPlayers": {
           "type": "number"
         },
+        "startingBudgetM": {
+          "type": "number",
+          "description": "Caixa inicial em milhões configurado na sala (padrão 500)."
+        },
+        "teamSize": {
+          "type": "number",
+          "description": "Jogadores em campo por time: 11 (10+1) ou 5 (4+1)."
+        },
         "memberCount": {
           "type": "number"
         },

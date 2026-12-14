@@ -1,13 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Check, Shuffle } from 'lucide-react';
-import {
-  ClubIdentity,
-  KitPattern,
-  ShieldIcon,
-  ShieldShape,
-} from '../types/game';
+import { ClubIdentity, KitPattern } from '../types/game';
 import { validateCleanName } from '../utils/profanityFilter';
 import { ClubCrest, KitPreview } from './ClubCrest';
+import { CREST_PALETTE, CrestDesigner, generateRandomCrest } from './CrestDesigner';
 
 interface CrestKitStudioViewProps {
   identity: ClubIdentity;
@@ -15,43 +11,12 @@ interface CrestKitStudioViewProps {
   onBack: () => void;
 }
 
-const SHAPES: { id: ShieldShape; label: string }[] = [
-  { id: 'classic', label: 'Clássico' },
-  { id: 'crest', label: 'Brasão' },
-  { id: 'diamond', label: 'Losango' },
-  { id: 'round', label: 'Circular' },
-  { id: 'crown_shield', label: 'Coroado' },
-];
-
-const ICONS: { id: ShieldIcon; label: string }[] = [
-  { id: 'crown', label: 'Coroa' },
-  { id: 'star', label: 'Estrela' },
-  { id: 'bolt', label: 'Raio' },
-  { id: 'trophy', label: 'Taça' },
-  { id: 'ball', label: 'Bola' },
-  { id: 'stripes', label: 'Listras' },
-  { id: 'shield_cross', label: 'Cruz' },
-];
-
 const PATTERNS: { id: KitPattern; label: string }[] = [
   { id: 'solid', label: 'Liso' },
   { id: 'diagonal', label: 'Faixa Diagonal' },
   { id: 'vertical_stripes', label: 'Listras Verticais' },
   { id: 'hoops', label: 'Faixas Horizontais' },
   { id: 'shoulders', label: 'Ombros' },
-];
-
-const PALETTE = [
-  '#059669',
-  '#0F172A',
-  '#DC2626',
-  '#1D4ED8',
-  '#D97706',
-  '#7C3AED',
-  '#0D9488',
-  '#E11D48',
-  '#FACC15',
-  '#FFFFFF',
 ];
 
 export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
@@ -68,30 +33,26 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState(false);
 
-  const randomize = () => {
-    const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
-    const c1 = pick(PALETTE.slice(0, 8));
-    const c2 = pick(['#0F172A', '#1E293B', '#FFFFFF', '#FACC15']);
-    const acc = pick(['#FACC15', '#FFFFFF', '#10B981', '#F97316']);
+  const randomizeAll = () => {
+    const pick = <T,>(arr: readonly T[]) => arr[Math.floor(Math.random() * arr.length)];
+    const nextCrest = generateRandomCrest();
+    const shorts =
+      nextCrest.secondaryColor.toUpperCase() === '#FFFFFF'
+        ? '#0F172A'
+        : nextCrest.secondaryColor;
     setDraft((prev) => ({
       ...prev,
-      crest: {
-        shape: pick(SHAPES).id,
-        icon: pick(ICONS).id,
-        primaryColor: c1,
-        secondaryColor: c2,
-        accentColor: acc,
-      },
+      crest: nextCrest,
       homeKit: {
-        shirtPrimary: c1,
-        shirtSecondary: c2,
-        shortsColor: c2 === '#FFFFFF' ? '#0F172A' : c2,
+        shirtPrimary: nextCrest.primaryColor,
+        shirtSecondary: nextCrest.secondaryColor,
+        shortsColor: shorts,
         pattern: pick(PATTERNS).id,
       },
       awayKit: {
         shirtPrimary: '#FFFFFF',
-        shirtSecondary: c1,
-        shortsColor: c1,
+        shirtSecondary: nextCrest.primaryColor,
+        shortsColor: nextCrest.primaryColor,
         pattern: pick(PATTERNS).id,
       },
     }));
@@ -108,7 +69,8 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
       setError(checkShort.reason || 'Nome inválido.');
       return;
     }
-    const cleanSigla = draft.sigla.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 3) || 'CLB';
+    const cleanSigla =
+      draft.sigla.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 3) || 'CLB';
     setError(null);
     onSave({
       ...draft,
@@ -148,8 +110,8 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Live Preview Card */}
         <section className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 p-6 flex flex-col items-center text-center shadow-xs">
-          <div className="w-32 h-32 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-center mb-4">
-            <ClubCrest identity={draft} size={92} />
+          <div className="w-36 h-36 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-center mb-4">
+            <ClubCrest identity={draft} size={106} />
           </div>
 
           <p className="text-xs font-semibold tracking-wider text-emerald-700 uppercase">
@@ -179,11 +141,11 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
 
           <button
             type="button"
-            onClick={randomize}
+            onClick={randomizeAll}
             className="mt-5 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-semibold hover:bg-emerald-100 transition-colors"
           >
             <Shuffle className="w-4 h-4" />
-            Sugerir Escudo Aleatório
+            Gerar Escudo & Uniformes Aleatórios
           </button>
         </section>
 
@@ -235,127 +197,13 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
             </div>
           </div>
 
-          {/* Crest Shape & Symbol */}
+          {/* Complete Crest Designer */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
-            <h3 className="text-lg font-bold text-slate-900">Formato & Símbolo do Escudo</h3>
-            <div>
-              <p className="text-xs font-semibold text-slate-500 mb-2">Formato</p>
-              <div className="flex flex-wrap gap-2">
-                {SHAPES.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() =>
-                      setDraft({ ...draft, crest: { ...draft.crest, shape: s.id } })
-                    }
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      draft.crest.shape === s.id
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs font-semibold text-slate-500 mb-2">Ícone Central</p>
-              <div className="flex flex-wrap gap-2">
-                {ICONS.map((ic) => (
-                  <button
-                    key={ic.id}
-                    type="button"
-                    onClick={() =>
-                      setDraft({ ...draft, crest: { ...draft.crest, icon: ic.id } })
-                    }
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      draft.crest.icon === ic.id
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {ic.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 mb-2">Cor Principal</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {PALETTE.map((hex) => (
-                    <button
-                      key={`p-${hex}`}
-                      type="button"
-                      aria-label={`Cor principal ${hex}`}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          crest: { ...draft.crest, primaryColor: hex },
-                        })
-                      }
-                      className={`w-7 h-7 rounded-lg border transition-transform ${
-                        draft.crest.primaryColor === hex
-                          ? 'ring-2 ring-emerald-500 scale-110 border-slate-900'
-                          : 'border-slate-300'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500 mb-2">Cor Secundária</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {PALETTE.map((hex) => (
-                    <button
-                      key={`s-${hex}`}
-                      type="button"
-                      aria-label={`Cor secundária ${hex}`}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          crest: { ...draft.crest, secondaryColor: hex },
-                        })
-                      }
-                      className={`w-7 h-7 rounded-lg border transition-transform ${
-                        draft.crest.secondaryColor === hex
-                          ? 'ring-2 ring-emerald-500 scale-110 border-slate-900'
-                          : 'border-slate-300'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500 mb-2">Destaque / Borda</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {PALETTE.map((hex) => (
-                    <button
-                      key={`a-${hex}`}
-                      type="button"
-                      aria-label={`Cor destaque ${hex}`}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          crest: { ...draft.crest, accentColor: hex },
-                        })
-                      }
-                      className={`w-7 h-7 rounded-lg border transition-transform ${
-                        draft.crest.accentColor === hex
-                          ? 'ring-2 ring-emerald-500 scale-110 border-slate-900'
-                          : 'border-slate-300'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
+            <h3 className="text-lg font-bold text-slate-900">Personalização Total do Escudo</h3>
+            <CrestDesigner
+              crest={draft.crest}
+              onChange={(nextCrest) => setDraft({ ...draft, crest: nextCrest })}
+            />
           </div>
 
           {/* Kits Editor */}
@@ -387,9 +235,22 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                   ))}
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500 mb-1.5">Cor da Camisa</p>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-slate-500">Cor da Camisa</span>
+                    <input
+                      type="color"
+                      value={draft.homeKit.shirtPrimary}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          homeKit: { ...draft.homeKit, shirtPrimary: e.target.value },
+                        })
+                      }
+                      className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {PALETTE.map((hex) => (
+                    {CREST_PALETTE.slice(0, 10).map((hex) => (
                       <button
                         key={`hp-${hex}`}
                         type="button"
@@ -400,7 +261,9 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                           })
                         }
                         className={`w-6 h-6 rounded border ${
-                          draft.homeKit.shirtPrimary === hex ? 'ring-2 ring-emerald-500' : 'border-slate-300'
+                          draft.homeKit.shirtPrimary === hex
+                            ? 'ring-2 ring-emerald-500'
+                            : 'border-slate-300'
                         }`}
                         style={{ backgroundColor: hex }}
                       />
@@ -408,9 +271,26 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500 mb-1.5">Detalhe & Calção</p>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-slate-500">Detalhe & Calção</span>
+                    <input
+                      type="color"
+                      value={draft.homeKit.shirtSecondary}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          homeKit: {
+                            ...draft.homeKit,
+                            shirtSecondary: e.target.value,
+                            shortsColor: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {PALETTE.map((hex) => (
+                    {CREST_PALETTE.slice(0, 10).map((hex) => (
                       <button
                         key={`hs-${hex}`}
                         type="button"
@@ -425,7 +305,9 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                           })
                         }
                         className={`w-6 h-6 rounded border ${
-                          draft.homeKit.shirtSecondary === hex ? 'ring-2 ring-emerald-500' : 'border-slate-300'
+                          draft.homeKit.shirtSecondary === hex
+                            ? 'ring-2 ring-emerald-500'
+                            : 'border-slate-300'
                         }`}
                         style={{ backgroundColor: hex }}
                       />
@@ -459,9 +341,22 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                   ))}
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500 mb-1.5">Cor da Camisa</p>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-slate-500">Cor da Camisa</span>
+                    <input
+                      type="color"
+                      value={draft.awayKit.shirtPrimary}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          awayKit: { ...draft.awayKit, shirtPrimary: e.target.value },
+                        })
+                      }
+                      className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {PALETTE.map((hex) => (
+                    {CREST_PALETTE.slice(0, 10).map((hex) => (
                       <button
                         key={`ap-${hex}`}
                         type="button"
@@ -472,7 +367,9 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                           })
                         }
                         className={`w-6 h-6 rounded border ${
-                          draft.awayKit.shirtPrimary === hex ? 'ring-2 ring-emerald-500' : 'border-slate-300'
+                          draft.awayKit.shirtPrimary === hex
+                            ? 'ring-2 ring-emerald-500'
+                            : 'border-slate-300'
                         }`}
                         style={{ backgroundColor: hex }}
                       />
@@ -480,9 +377,26 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500 mb-1.5">Detalhe & Calção</p>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-slate-500">Detalhe & Calção</span>
+                    <input
+                      type="color"
+                      value={draft.awayKit.shirtSecondary}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          awayKit: {
+                            ...draft.awayKit,
+                            shirtSecondary: e.target.value,
+                            shortsColor: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-transparent p-0"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {PALETTE.map((hex) => (
+                    {CREST_PALETTE.slice(0, 10).map((hex) => (
                       <button
                         key={`as-${hex}`}
                         type="button"
@@ -497,7 +411,9 @@ export const CrestKitStudioView: React.FC<CrestKitStudioViewProps> = ({
                           })
                         }
                         className={`w-6 h-6 rounded border ${
-                          draft.awayKit.shirtSecondary === hex ? 'ring-2 ring-emerald-500' : 'border-slate-300'
+                          draft.awayKit.shirtSecondary === hex
+                            ? 'ring-2 ring-emerald-500'
+                            : 'border-slate-300'
                         }`}
                         style={{ backgroundColor: hex }}
                       />

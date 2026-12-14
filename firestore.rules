@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isVerifiedAdmin() {
-      return isEmailVerified() && request.auth.token.email == 'guhzin75@gmail.com';
+      return isEmailVerified() && request.auth.token.email.lower() == 'guhzin75@gmail.com';
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
@@ -121,6 +121,8 @@ service cloud.firestore {
           'matchDurationMinutes',
           'marketRule',
           'maxPlayers',
+          'startingBudgetM',
+          'teamSize',
           'memberCount',
           'memberUids',
           'status',
@@ -139,6 +141,8 @@ service cloud.firestore {
         && data.matchDurationMinutes in [3, 5, 10]
         && data.marketRule in ['EVERY_3_ROUNDS_20_TO_09', 'ALWAYS_OPEN']
         && data.maxPlayers is number && data.maxPlayers >= 2 && data.maxPlayers <= 12
+        && (!('startingBudgetM' in data) || (data.startingBudgetM is number && data.startingBudgetM >= 100 && data.startingBudgetM <= 2000))
+        && (!('teamSize' in data) || data.teamSize in [5, 11])
         && data.memberCount is number && data.memberCount >= 1 && data.memberCount <= data.maxPlayers
         && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 12
         && data.memberUids[0] is string
